@@ -318,6 +318,9 @@ fn workspace_without_bwrap_respects_fallback() {
     let prepared = prepare_with(&req_allow, Backend::Host).expect("allow fallback");
     assert_eq!(prepared.backend, Backend::Host);
     assert!(prepared.warning.is_some());
+    // A second fallback is logged no more, but still carries the warning.
+    let again = prepare_with(&req_allow, Backend::Host).expect("allow fallback");
+    assert!(again.warning.is_some());
 }
 
 #[test]
