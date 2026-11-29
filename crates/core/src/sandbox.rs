@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 pub enum SandboxMode {
     /// Host `bash -c` with no namespace isolation.
     Off,
-    /// Project directory RW, host root RO (bubblewrap on Linux).
+    /// Project directory RW, host root RO (bubblewrap on Linux, Seatbelt on
+    /// macOS).
     #[default]
     Workspace,
 }

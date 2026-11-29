@@ -761,7 +761,19 @@ pub(super) fn doctor_report(
             }
         ));
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let seatbelt = std::path::Path::new("/usr/bin/sandbox-exec").is_file();
+        lines.push(format!(
+            "  seatbelt:     {}",
+            if seatbelt {
+                "available"
+            } else {
+                "not found (host fallback)"
+            }
+        ));
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         lines.push("  bwrap:        n/a (non-Linux)".into());
     }

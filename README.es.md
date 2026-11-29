@@ -201,7 +201,7 @@ herramientas y configuración — está en **[docs/guide.md](docs/guide.md)**.
 | **Dirección** | Encola un mensaje para después del turno (`/queue`) o interrumpe entre llamadas a herramientas (`/now`); reglas de stream que interrumpen al modelo cuando su salida coincide (`whycodes rules`) |
 | **Memoria** | `MEMORY.md` editable por humanos, hechos semánticos con embeddings, índice RAG de código opcional — todo por proyecto, todo opcional |
 | **Headless / CI** | `generate` con `--format json` o `stream-json` (NDJSON), varios prompts en paralelo, salida distinta de cero si falla; `whycodes slop` informa de ΔLOC / verbosidad / erosión en el diff |
-| **Seguridad** | Preajustes de aprobación (`--approval-mode auto\|important\|manual`), permisos por herramienta, análisis de riesgo de comandos shell, sandbox de SO opcional (bubblewrap), listas blancas de dominios HTTP y ganchos de herramientas |
+| **Seguridad** | Preajustes de aprobación (`--approval-mode auto\|important\|manual`), permisos por herramienta, análisis de riesgo de comandos shell, sandbox de SO opcional (bubblewrap en Linux, Seatbelt en macOS), listas blancas de dominios HTTP y ganchos de herramientas |
 | **Extensibilidad** | Servidores MCP (stdio y HTTP), servidores de lenguaje LSP, skills, plugins de shell, comandos slash personalizados, temas |
 | **Integración** | SDK de Rust y TypeScript sobre el protocolo del daemon v1 (`whycodes serve`) |
 
