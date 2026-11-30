@@ -162,7 +162,7 @@ async fn a_deny_button_wins_after_a_failed_poll_and_a_failed_acknowledgement() {
     let dir = tempfile::tempdir().unwrap();
     let polls = Arc::new(Mutex::new(0));
     let (base, calls) = mock_bot(move |method, body| match method {
-        "sendMessage" => ok(json!({})),
+        "sendMessage" => ok(json!({ "message_id": 5 })),
         "getUpdates" => {
             let mut polls = polls.lock().unwrap();
             *polls += 1;
@@ -185,9 +185,18 @@ async fn a_deny_button_wins_after_a_failed_poll_and_a_failed_acknowledgement() {
     // Another process polled the button and left the answer for this one.
     record_answer(&control.dir, &nonce, false).unwrap();
     assert!(!task.await.unwrap());
-    // No message id came back, so there is nothing to rewrite.
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!methods(&calls).contains(&"editMessageText".to_string()));
+    // Rewriting the prompt fails here; the answer stands.
+    wait_for_call(&calls, "editMessageText").await;
+
+    // A prompt sent without a message id has nothing to rewrite.
+    let before = methods(&calls).len();
+    let ticket = Ticket {
+        nonce,
+        text: "t".into(),
+        message_id: None,
+    };
+    close(control, ticket, "Denied.").await;
+    assert_eq!(methods(&calls).len(), before);
 }
 
 #[tokio::test]
