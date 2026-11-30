@@ -142,6 +142,8 @@ pub(crate) fn parse_project_text(
 /// - `[[hooks]]`, shell commands that would run on the user's machine at
 ///   session start or around every tool call;
 /// - `general.approval_mode` other than `manual`, which would turn off
+///   permission prompts;
+/// - `notify.telegram_control`, which would let the repository's bot answer
 ///   permission prompts.
 ///
 /// Returns the dropped keys. They are read only from the global config.
@@ -168,6 +170,9 @@ pub(crate) fn strip_untrusted_project_keys(project: &mut Config) -> Vec<String> 
     if loosens && project.general.approval_mode.take().is_some() {
         dropped.push("general.approval_mode".to_string());
     }
+    if project.notify.telegram_control.take().is_some() {
+        dropped.push("notify.telegram_control".to_string());
+    }
     dropped
 }
 
@@ -178,7 +183,7 @@ pub(crate) fn project_trust_warning(path: &Path, dropped: &[String]) -> Option<S
         return None;
     }
     Some(format!(
-        "Ignoring {} from project config at {}: provider endpoints and headers, hooks and a looser approval_mode are read only from the global config.",
+        "Ignoring {} from project config at {}: provider endpoints and headers, hooks, a looser approval_mode and notify.telegram_control are read only from the global config.",
         dropped.join(", "),
         path.display()
     ))
@@ -778,6 +783,13 @@ impl Config {
             && let Ok(n) = val.parse::<u64>()
         {
             self.notify.timeout_secs = n.clamp(1, 60);
+        }
+        if let Ok(val) = std::env::var("WHYCODES_NOTIFY_TELEGRAM_CONTROL") {
+            match val.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => self.notify.telegram_control = Some(true),
+                "0" | "false" | "no" | "off" => self.notify.telegram_control = Some(false),
+                _ => {}
+            }
         }
         if let Ok(val) = std::env::var("WHYCODES_NOTIFY_DESKTOP") {
             match val.trim().to_ascii_lowercase().as_str() {

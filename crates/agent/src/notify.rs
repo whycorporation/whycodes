@@ -32,6 +32,39 @@ pub fn spawn_need_input(cfg: &NotifyConfig, title: &str, body: &str, session_id:
     );
 }
 
+/// Permission asks answered with the Allow / Deny buttons of a Telegram
+/// message (`notify.telegram_control`).
+pub struct TelegramApprover(Arc<whycodes_plugin::remote::Control>);
+
+impl TelegramApprover {
+    /// `None` unless the config turns Telegram control on.
+    pub fn from_config(
+        cfg: &NotifyConfig,
+        data_dir: &std::path::Path,
+    ) -> Option<Arc<dyn crate::permission::RemoteApprover>> {
+        let control = whycodes_plugin::remote::Control::from_config(cfg, data_dir)?;
+        Some(Arc::new(Self::new(control)))
+    }
+
+    pub fn new(control: whycodes_plugin::remote::Control) -> Self {
+        Self(Arc::new(control))
+    }
+}
+
+impl crate::permission::RemoteApprover for TelegramApprover {
+    fn answer<'a>(
+        &'a self,
+        title: &'a str,
+        detail: &'a str,
+    ) -> crate::permission::PermissionAskFuture<'a> {
+        Box::pin(whycodes_plugin::remote::answer(
+            Arc::clone(&self.0),
+            title,
+            detail,
+        ))
+    }
+}
+
 /// Permission / question waiters that actually block a human.
 pub fn spawn_need_input_wait(cfg: &NotifyConfig, kind: &str, detail: &str) {
     let body = if detail.trim().is_empty() {

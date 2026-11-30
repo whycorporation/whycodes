@@ -1,6 +1,7 @@
 pub mod hooks;
 pub mod loader;
 pub mod notify;
+pub mod remote;
 
 pub use hooks::{
     HookContext, HookOutcome, HookRunResult, PreHookDecision, append_feedback, matching_hooks,

@@ -1816,6 +1816,43 @@ loop, and never block a turn. Discord URLs must be real Incoming Webhook URLs
 (`https://discord.com/api/webhooks/…`); Telegram always posts to
 `api.telegram.org`.
 
+### Answering permission prompts from Telegram
+
+With `telegram_control` on, a permission prompt in the TUI is also sent to
+the Telegram chat with **Allow** and **Deny** buttons. The first answer
+wins, from the terminal or from the phone, and the message is then rewritten
+with the outcome (`Allowed.`, `Denied.` or `Answered in the terminal.`).
+
+```toml
+[notify]
+telegram_bot_token = "${TELEGRAM_BOT_TOKEN}"
+telegram_chat_id = "${TELEGRAM_CHAT_ID}"
+telegram_control = true        # or WHYCODES_NOTIFY_TELEGRAM_CONTROL=1
+```
+
+- It needs no `on` event. With `need_input` in `on`, this message replaces
+  the plain Telegram one for permission prompts; Discord and desktop
+  notifications are sent as before.
+- Only a button pressed in `telegram_chat_id` counts, and only for the prompt
+  it was sent with. Use a private chat with the bot and its numeric id: in a
+  group, every member can press the buttons.
+- Whoever holds the bot token can read and answer the prompts. Treat it like
+  an API key.
+- `telegram_control` is read from the global config and the environment
+  only. A project config that sets it is ignored, and one that changes the
+  bot token or chat id turns control off for that project, so a cloned
+  repository cannot route approvals to its own bot.
+- Catastrophic shell commands stay refused and `deny` rules stay denied: the
+  buttons answer the same prompt the `y` / `n` keys do, nothing more.
+- Questions (the `question` tool) are not answered from Telegram, and neither
+  are prompts in `--plain`, headless runs or sessions attached to a daemon.
+- Several sessions and several `whycodes` processes can share one bot: the
+  answers are passed through `<data dir>/telegram-control/`. The bot must not
+  have a webhook set, and another program polling the same bot's updates
+  would take the button presses.
+- The TUI checks for an answer every 2 seconds while a prompt waits, and not
+  at all otherwise.
+
 ### Desktop notifications
 
 The TUI can raise a desktop notification through the terminal for the same

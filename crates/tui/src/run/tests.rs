@@ -12452,3 +12452,55 @@ async fn run_headless_ctrl_l_confirm_starts_a_new_session() {
     }
     assert_eq!(exit, TuiExit::Quit);
 }
+
+#[test]
+fn permissions_answered_remotely_leave_the_queue_and_close_the_dialog() {
+    fn request(
+        detail: &str,
+    ) -> (
+        whycodes_agent::PermissionRequest,
+        tokio::sync::oneshot::Receiver<whycodes_agent::permission::PermissionReply>,
+    ) {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        let req = whycodes_agent::PermissionRequest {
+            tool_name: "bash".into(),
+            detail: detail.into(),
+            reply,
+        };
+        (req, rx)
+    }
+    let mut app = TuiApp::from_config(TuiAppConfig::default());
+    let mut rt = test_runtime();
+
+    // Only a later request was answered: the open dialog stays.
+    let (first, _first_rx) = request("one");
+    let (second, second_rx) = request("two");
+    rt.pending_perm_queue.push_back(first);
+    rt.pending_perm_queue.push_back(second);
+    app.ask_permission("bash", "one");
+    drop(second_rx);
+    drop_answered_permissions(&mut app, &mut rt);
+    assert_eq!(rt.pending_perm_queue.len(), 1);
+    assert!(matches!(
+        app.dialogs.active(),
+        Some(DialogKind::Permission { .. })
+    ));
+
+    // The shown request was answered: its dialog closes.
+    drop(_first_rx);
+    app.permission_reply_focus = true;
+    drop_answered_permissions(&mut app, &mut rt);
+    assert!(rt.pending_perm_queue.is_empty());
+    assert!(!app.dialogs.is_open());
+    assert!(!app.permission_reply_focus);
+    assert_eq!(app.status_message, "Answered from Telegram");
+
+    // Answered before its dialog opened (another overlay was on top).
+    let (third, third_rx) = request("three");
+    rt.pending_perm_queue.push_back(third);
+    drop(third_rx);
+    app.status_message.clear();
+    drop_answered_permissions(&mut app, &mut rt);
+    assert!(rt.pending_perm_queue.is_empty());
+    assert_eq!(app.status_message, "Answered from Telegram");
+}

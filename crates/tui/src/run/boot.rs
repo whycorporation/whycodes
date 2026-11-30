@@ -241,8 +241,12 @@ pub(super) async fn prepare_tui_runtime(opts: &TuiRunOptions, app: &mut TuiApp) 
     // minimal prompt; the full prompt is hydrated after paint.
 
     let (perm_prompter, perm_rx) = ChannelPermissionPrompter::new();
-    let perm_prompter =
-        perm_prompter.with_notify(whycodes_agent::notify::handle_from_config(&config.notify));
+    let perm_prompter = perm_prompter
+        .with_notify(whycodes_agent::notify::handle_from_config(&config.notify))
+        .with_remote(whycodes_agent::notify::TelegramApprover::from_config(
+            &config.notify,
+            &whycodes_core::paths::data_dir(),
+        ));
     let perm_prompter: Arc<ChannelPermissionPrompter> = Arc::new(perm_prompter);
 
     let q_timeout = if config.tools.question.timeout_enabled {

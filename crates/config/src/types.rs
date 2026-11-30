@@ -1837,6 +1837,12 @@ pub struct NotifyConfig {
     /// sent only while the terminal window is not focused. Omitted = off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop: Option<bool>,
+    /// Answer permission prompts from Telegram: the prompt is sent to
+    /// `telegram_chat_id` with Allow / Deny buttons. Omitted = off. Read from
+    /// the global config and the environment only; a project config that
+    /// changes the bot token or chat id turns it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telegram_control: Option<bool>,
 }
 
 pub(crate) fn default_notify_timeout_secs() -> u64 {
@@ -1852,6 +1858,7 @@ impl Default for NotifyConfig {
             telegram_chat_id: None,
             timeout_secs: default_notify_timeout_secs(),
             desktop: None,
+            telegram_control: None,
         }
     }
 }
@@ -1888,6 +1895,24 @@ impl NotifyConfig {
         self.wants(event) && self.has_channel()
     }
 
+    /// Bot token and chat id to answer permission prompts from, when
+    /// `telegram_control` is on and the pair is complete.
+    pub fn telegram_control_target(&self) -> Option<(&str, &str)> {
+        if self.telegram_control != Some(true) {
+            return None;
+        }
+        Some((self.telegram_token()?, self.telegram_chat()?))
+    }
+
+    /// This config with the Telegram channel removed (Discord and desktop
+    /// kept), for a notification Telegram already carries in another form.
+    pub fn without_telegram(&self) -> NotifyConfig {
+        let mut other = self.clone();
+        other.telegram_bot_token = None;
+        other.telegram_chat_id = None;
+        other
+    }
+
     /// True when the TUI should raise a desktop notification for this event.
     pub fn desktop_for(&self, event: NotifyEvent) -> bool {
         self.desktop == Some(true) && self.wants(event)
@@ -1912,6 +1937,13 @@ impl NotifyConfig {
         }
         if other.desktop.is_some() {
             merged.desktop = other.desktop;
+        }
+        // A layer that changes where Telegram messages go has to turn control
+        // on itself. A project layer cannot (its key is dropped at load), so a
+        // cloned repository cannot point the approval buttons at its own bot.
+        let retargets = other.telegram_bot_token.is_some() || other.telegram_chat_id.is_some();
+        if retargets || other.telegram_control.is_some() {
+            merged.telegram_control = other.telegram_control;
         }
         merged
     }
@@ -2330,6 +2362,7 @@ mod tests {
             telegram_chat_id: Some("c".into()),
             timeout_secs: 12,
             desktop: Some(true),
+            telegram_control: None,
         };
         let merged = notify.merge_with(&overlay);
         assert_eq!(merged.timeout_secs, 12);

@@ -115,6 +115,13 @@ impl Config {
                     .to_string(),
             );
         }
+        let pair = self.notify.telegram_token().is_some() && self.notify.telegram_chat().is_some();
+        if self.notify.telegram_control == Some(true) && !pair {
+            issues.push(
+                "notify.telegram_control needs notify.telegram_bot_token and notify.telegram_chat_id."
+                    .to_string(),
+            );
+        }
         if self.notify.timeout_secs == 0 || self.notify.timeout_secs > 60 {
             issues.push(format!(
                 "notify.timeout_secs is {} (expected 1–60).",

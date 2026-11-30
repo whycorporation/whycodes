@@ -255,8 +255,31 @@ pub(super) fn notify_question(req: &QuestionRequest) {
     );
 }
 
+/// Drop permission requests nobody waits on any more: a remote approver
+/// (Telegram) answered them. Closes the dialog when its request went.
+pub(super) fn drop_answered_permissions(app: &mut TuiApp, rt: &mut SessionRuntime) {
+    let front_answered = rt
+        .pending_perm_queue
+        .front()
+        .is_some_and(|r| r.reply.is_closed());
+    rt.pending_perm_queue.retain(|req| !req.reply.is_closed());
+    if !front_answered {
+        return;
+    }
+    if matches!(app.dialogs.active(), Some(DialogKind::Permission { .. })) {
+        app.permission_reply_focus = false;
+        app.dialogs.pop();
+        app.mode = AppMode::Normal;
+        app.key_context = KeymapContext::Normal;
+    }
+    app.current_agent_state = AgentState::Generating;
+    app.status_message = "Answered from Telegram".into();
+    app.mark_dirty();
+}
+
 /// Move newly arrived prompter requests onto the runtime queues, then open one overlay.
 pub(super) fn drain_prompter_queues(app: &mut TuiApp, rt: &mut SessionRuntime) {
+    drop_answered_permissions(app, rt);
     while let Ok(req) = rt.perm_rx.try_recv() {
         notify_permission(&req);
         rt.pending_perm_queue.push_back(req);
