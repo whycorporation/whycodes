@@ -548,7 +548,7 @@ fn canonicalize_existing_working_dir() {
 #[test]
 fn find_bwrap_path_and_fallback_and_none() {
     let found = crate::bwrap::find_bwrap();
-    assert_eq!(found.is_some(), backend_available());
+    assert_eq!(found.is_some(), workspace_backend() == Backend::Bubblewrap);
 
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("bwrap");
