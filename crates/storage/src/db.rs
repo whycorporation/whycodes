@@ -250,19 +250,20 @@ impl Database {
     }
 
     pub fn delete_session(&self, id: &str) -> crate::error::Result<()> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "DELETE FROM messages WHERE session_id = ?1",
             rusqlite::params![id],
         )?;
-        delete_branches(&self.conn, id)?;
+        delete_branches(&tx, id)?;
         // Its turns embedded for recall: left behind, a deleted session
         // (and any secret pasted into it) kept coming back in later prompts.
-        self.conn.execute(
+        tx.execute(
             "DELETE FROM session_chunks WHERE session_id = ?1",
             rusqlite::params![id],
         )?;
-        self.conn
-            .execute("DELETE FROM sessions WHERE id = ?1", rusqlite::params![id])?;
+        tx.execute("DELETE FROM sessions WHERE id = ?1", rusqlite::params![id])?;
+        tx.commit()?;
         Ok(())
     }
 
