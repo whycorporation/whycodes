@@ -26,7 +26,7 @@ Two rules keep the graph acyclic:
 | | `format` | Markdown, highlighting, diffs, tables |
 | | `protocol` | CI / stream-json envelopes **and** daemon protocol v1 (`SdkEvent`) |
 | | `schema` | Schema validation |
-| | `sandbox` | OS sandbox for shell commands (bubblewrap on Linux) |
+| | `sandbox` | OS sandbox for shell commands (bubblewrap on Linux, Seatbelt on macOS) |
 | | `shell` | Windows embedded shell (`whycodes __shell -c`): bash-compatible interpreter plus bundled coreutils, linked only into Windows builds |
 | | `lsp` | Language-server client |
 | | `skill` | Skill registry |

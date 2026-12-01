@@ -181,7 +181,7 @@ omniroute run whycodes -P omniroute -m <model>    # 通过 OmniRoute 运行
 | **引导** | 将消息排队到本轮结束后（`/queue`），或在工具调用之间打断（`/now`）；输出匹配时打断模型的流规则（`whycodes rules`） |
 | **记忆** | 可人工编辑的 `MEMORY.md`、带嵌入的语义事实、可选代码 RAG 索引 —— 均按项目、均可选 |
 | **无界面 / CI** | `generate` 支持 `--format json` 或 `stream-json`（NDJSON），多个提示可并发运行，失败时非零退出；`whycodes slop` 报告 diff 的 ΔLOC / 冗长度 / 侵蚀度 |
-| **安全** | 审批预设（`--approval-mode auto\|important\|manual`）、按工具的权限门、shell 命令风险分析、可选操作系统沙箱（bubblewrap）、HTTP 域名白名单与工具钩子 |
+| **安全** | 审批预设（`--approval-mode auto\|important\|manual`）、按工具的权限门、shell 命令风险分析、可选操作系统沙箱（Linux 上为 bubblewrap，macOS 上为 Seatbelt）、HTTP 域名白名单与工具钩子 |
 | **扩展** | MCP 服务器（stdio 与 HTTP）、LSP 语言服务器、技能、shell 插件、自定义斜杠命令、主题 |
 | **嵌入** | 基于守护进程协议 v1（`whycodes serve`）的 Rust 与 TypeScript SDK |
 

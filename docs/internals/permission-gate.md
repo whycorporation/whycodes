@@ -137,7 +137,11 @@ user already approved this call with the command or path in hand, so later
      `/tmp` a private tmpfs, selected `$HOME` subpaths and the SSH agent
      socket directory bound read-write, `--unshare-net` when `network` is
      false, `--die-with-parent`, `bash -c <command>`
-     (`crates/sandbox/src/bwrap.rs`). Without `bwrap` (or on other OSes)
+     (`crates/sandbox/src/bwrap.rs`). On macOS the same request runs under
+     `sandbox-exec` with a profile that denies file writes outside the
+     project, the temp directories and those `$HOME` subpaths, plus
+     `deny network*` when `network` is false
+     (`crates/sandbox/src/seatbelt.rs`). Without `bwrap` (or on Windows)
      `SandboxFallback::Allow` runs on the host with a one-time warning in
      the output; `Deny` fails the call with `Sandbox error: …`
      (`crates/sandbox/src/policy.rs`). The host shell on Windows
@@ -284,7 +288,7 @@ custom agents: `CustomAgent::permission`).
 | `[security] bash_risk_threshold` | config | `caution` / `destructive` (default) / `off`; catastrophic unaffected |
 | `[security] sandbox` | config; env `WHYCODES_SANDBOX` | `off` / `workspace` (default) |
 | `[security] sandbox_network` | config; env `WHYCODES_SANDBOX_NETWORK` | `--unshare-net` when false |
-| `[security] sandbox_fallback` | config; env `WHYCODES_SANDBOX_FALLBACK` | `allow` (default) / `deny` when `bwrap` is missing or not Linux |
+| `[security] sandbox_fallback` | config; env `WHYCODES_SANDBOX_FALLBACK` | `allow` (default) / `deny` when `bwrap` is missing on Linux, or on Windows |
 | `[security] network_allowlist`, `network_denylist` | config; env `WHYCODES_NETWORK_ALLOWLIST`, `WHYCODES_NETWORK_DENYLIST` | HTTP tool host policy (step 9) |
 | `[general] approval_mode` | config; env `WHYCODES_APPROVAL_MODE`; CLI `--approval-mode` (wins over both, not saved); TUI `/mode [auto\|important\|manual]` | Ask overlay; default `auto`. No effect on asks in `json` / `stream-json` runs (`fail_closed_ask` or auto-approve decides) |
 | `[session] headless_ask` | config; env `WHYCODES_HEADLESS_ASK`; CLI `--approve-tools` (forces allow) | `json` / `stream-json` ask policy; `deny` is the default |
@@ -358,9 +362,9 @@ custom agents: `CustomAgent::permission`).
 - `ToolExecutor::execute` only re-checks `Deny`; a tool added to a
   parallel-safe batch runs with the same gate results as a single call, but
   several `Ask` dialogs can be queued at once (the TUI queue is a `VecDeque`).
-- Sandboxing is Linux + `bwrap` only; with the default `sandbox_fallback =
-  "allow"` every other host runs commands on the host shell with a one-time
-  warning. On Windows a timeout kills the shell process only (Git Bash or
+- Sandboxing needs `bwrap` on Linux or `sandbox-exec` on macOS; with the
+  default `sandbox_fallback = "allow"` every other host (Windows, Linux
+  without `bwrap`) runs commands on the host shell with a one-time warning. On Windows a timeout kills the shell process only (Git Bash or
   the embedded shell), not the programs it started. Selected `$HOME` subpaths stay writable inside the sandbox. It is
   not a multi-tenant boundary.
 - The HTTP domain policy applies to `webfetch`, `websearch` (every engine in

@@ -38,7 +38,7 @@ pub(crate) fn find_bwrap_in(
     None
 }
 
-const HOME_RW_BINDS: &[&str] = &[
+pub(crate) const HOME_RW_BINDS: &[&str] = &[
     ".cargo",
     ".rustup",
     ".npm",

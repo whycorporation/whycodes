@@ -251,9 +251,9 @@ win over patterns; patterns are `*` or `prefix*` (for example `mymcp_*`).
 | Key | Default | Env override | Meaning |
 |---|---|---|---|
 | `bash_risk_threshold` | `"destructive"` | — | Lowest shell risk level that prompts: `caution`, `destructive` or `off`. `catastrophic` commands are always refused and cannot be approved. |
-| `sandbox` | `"workspace"` | `WHYCODES_SANDBOX` | OS sandbox for `bash` / `shell`: `workspace` (project read-write, host read-only, private `/tmp`; bubblewrap on Linux) or `off`. |
+| `sandbox` | `"workspace"` | `WHYCODES_SANDBOX` | OS sandbox for `bash` / `shell`: `workspace` (project read-write, host read-only, private `/tmp`; bubblewrap on Linux, Seatbelt on macOS with the host temp directories writable) or `off`. |
 | `sandbox_network` | `true` | `WHYCODES_SANDBOX_NETWORK` (`1/true/yes/on` = on, anything else = off) | Whether the sandboxed shell may use the network. Does not affect `webfetch` / `websearch`. |
-| `sandbox_fallback` | `"allow"` | `WHYCODES_SANDBOX_FALLBACK` | When the requested sandbox cannot be applied (no `bwrap`, non-Linux): `allow` warns and runs on the host, `deny` fails the tool call. |
+| `sandbox_fallback` | `"allow"` | `WHYCODES_SANDBOX_FALLBACK` | When the requested sandbox cannot be applied (no `bwrap` on Linux, or Windows): `allow` warns and runs on the host, `deny` fails the tool call. |
 | `network_allowlist` | `[]` | `WHYCODES_NETWORK_ALLOWLIST` (comma/space separated) | Host patterns allowed for HTTP tools (`webfetch`, `websearch`, GitHub API). Empty means unrestricted; `example.com` matches the apex and subdomains, `*.example.com` subdomains only, `*` any host. |
 | `redact_secrets` | `true` | `WHYCODES_REDACT_SECRETS` | Replace credential-looking values with placeholders in every provider request and restore them inside tool arguments before execution ([guide](guide.md#secret-redaction)). An explicit `false` in any layer wins. |
 | `network_denylist` | `[]` | `WHYCODES_NETWORK_DENYLIST` (comma/space separated) | Host patterns always blocked for HTTP tools; wins over the allowlist. |

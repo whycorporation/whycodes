@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 use whycodes_core::{SandboxFallback, SandboxMode, SandboxSettings};
 
-use crate::{bwrap, host};
+use crate::{bwrap, host, seatbelt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Host,
     Bubblewrap,
+    Seatbelt,
 }
 
 #[derive(Debug, Clone)]
@@ -120,42 +121,51 @@ pub enum SandboxError {
 }
 
 pub fn prepare(request: &SandboxRequest) -> Result<PreparedCommand, SandboxError> {
-    prepare_with(request, bwrap::bwrap_path().is_some())
+    prepare_with(request, crate::workspace_backend())
 }
 
-/// Same as [`prepare`] but the caller supplies whether bwrap is present.
-/// Tests use this to hit both fallback branches on a host that has bwrap.
+/// Same as [`prepare`] but the caller supplies the workspace backend
+/// ([`Backend::Host`] for none). Tests use this to hit every branch on any
+/// host.
 pub fn prepare_with(
     request: &SandboxRequest,
-    bwrap_available: bool,
+    workspace: Backend,
 ) -> Result<PreparedCommand, SandboxError> {
-    let mut prepared = prepare_backend(request, bwrap_available)?;
+    let mut prepared = prepare_backend(request, workspace)?;
     prepared.env = crate::scratch::scratch_env(&request.working_dir);
     Ok(prepared)
 }
 
-/// Why `sandbox=workspace` fell through. Off Linux there is nothing to
+/// Why `sandbox=workspace` fell through. Only Linux has something to
 /// install: the old "requires bubblewrap on Linux" text read as a fix to
 /// apply on Windows and macOS.
 #[cfg(target_os = "linux")]
 const WORKSPACE_UNAVAILABLE: &str =
     "sandbox=workspace requires bubblewrap (`bwrap`); it is not installed on this host";
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 const WORKSPACE_UNAVAILABLE: &str =
-    "sandbox=workspace is Linux-only (bubblewrap); this host has no workspace sandbox";
+    "sandbox=workspace needs /usr/bin/sandbox-exec, which is missing on this host";
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const WORKSPACE_UNAVAILABLE: &str = "sandbox=workspace needs Linux (bubblewrap) or macOS (Seatbelt); this host has no workspace sandbox";
 
 fn prepare_backend(
     request: &SandboxRequest,
-    bwrap_available: bool,
+    workspace: Backend,
 ) -> Result<PreparedCommand, SandboxError> {
     let cwd = resolve_working_dir(&request.working_dir)?;
 
     match request.settings.mode {
         SandboxMode::Off => Ok(host::prepare_host(&request.command, cwd, None)),
-        SandboxMode::Workspace => {
-            if bwrap_available {
+        SandboxMode::Workspace => match workspace {
+            Backend::Bubblewrap => {
                 bwrap::prepare_bwrap(&request.command, &cwd, request.settings.network)
-            } else {
+            }
+            Backend::Seatbelt => Ok(seatbelt::prepare_seatbelt(
+                &request.command,
+                &cwd,
+                request.settings.network,
+            )),
+            Backend::Host => {
                 let msg = WORKSPACE_UNAVAILABLE.to_string();
                 match request.settings.fallback {
                     SandboxFallback::Deny => Err(SandboxError::Unavailable(msg)),
@@ -172,7 +182,7 @@ fn prepare_backend(
                     }
                 }
             }
-        }
+        },
     }
 }
 
@@ -188,23 +198,23 @@ pub fn run_timeout(
     request: &SandboxRequest,
     timeout: Option<Duration>,
 ) -> Result<SandboxOutcome, SandboxError> {
-    run_with_timeout(request, bwrap::bwrap_path().is_some(), timeout)
+    run_with_timeout(request, crate::workspace_backend(), timeout)
 }
 
 #[cfg(test)]
 pub(crate) fn run_with(
     request: &SandboxRequest,
-    bwrap_available: bool,
+    workspace: Backend,
 ) -> Result<SandboxOutcome, SandboxError> {
-    run_with_timeout(request, bwrap_available, None)
+    run_with_timeout(request, workspace, None)
 }
 
 pub(crate) fn run_with_timeout(
     request: &SandboxRequest,
-    bwrap_available: bool,
+    workspace: Backend,
     timeout: Option<Duration>,
 ) -> Result<SandboxOutcome, SandboxError> {
-    let prepared = prepare_with(request, bwrap_available)?;
+    let prepared = prepare_with(request, workspace)?;
     let output = spawn_capture_timeout(&prepared, timeout)?;
     Ok(SandboxOutcome {
         backend: prepared.backend,

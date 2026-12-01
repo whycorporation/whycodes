@@ -281,10 +281,10 @@ fn describe_backend_covers_every_mode() {
         network: false,
         fallback: SandboxFallback::Deny,
     };
-    assert!(describe_backend_with(&ws_net, true).contains("network on"));
-    assert!(describe_backend_with(&ws_nonet, true).contains("network off"));
-    assert!(describe_backend_with(&ws_net, false).contains("fallback allow"));
-    assert!(describe_backend_with(&ws_nonet, false).contains("deny"));
+    assert!(describe_backend_with(&ws_net, Backend::Bubblewrap).contains("network on"));
+    assert!(describe_backend_with(&ws_nonet, Backend::Bubblewrap).contains("network off"));
+    assert!(describe_backend_with(&ws_net, Backend::Host).contains("fallback allow"));
+    assert!(describe_backend_with(&ws_nonet, Backend::Host).contains("deny"));
     // Exercise the public wrapper against the real host.
     let live = describe_backend(&ws_net);
     assert!(!live.is_empty());
@@ -302,7 +302,7 @@ fn workspace_without_bwrap_respects_fallback() {
         },
     };
     assert!(matches!(
-        prepare_with(&req_deny, false),
+        prepare_with(&req_deny, Backend::Host),
         Err(SandboxError::Unavailable(_))
     ));
 
@@ -315,9 +315,12 @@ fn workspace_without_bwrap_respects_fallback() {
             fallback: SandboxFallback::Allow,
         },
     };
-    let prepared = prepare_with(&req_allow, false).expect("allow fallback");
+    let prepared = prepare_with(&req_allow, Backend::Host).expect("allow fallback");
     assert_eq!(prepared.backend, Backend::Host);
     assert!(prepared.warning.is_some());
+    // A second fallback is logged no more, but still carries the warning.
+    let again = prepare_with(&req_allow, Backend::Host).expect("allow fallback");
+    assert!(again.warning.is_some());
 }
 
 #[test]
@@ -492,10 +495,10 @@ fn prepare_delegates_to_prepare_with_real_availability() {
         },
     };
     let got = prepare(&req).expect("prepare");
-    let bwrap = got.backend == Backend::Bubblewrap;
+    let sandboxed = got.backend != Backend::Host;
     let host_fallback = got.backend == Backend::Host && got.warning.is_some();
     assert!(
-        bwrap || host_fallback,
+        sandboxed || host_fallback,
         "backend={:?} warning={:?}",
         got.backend,
         got.warning
@@ -513,7 +516,7 @@ fn prepare_with_forced_bwrap_hits_prepare_bwrap() {
             fallback: SandboxFallback::Allow,
         },
     };
-    let got = prepare_with(&req, true);
+    let got = prepare_with(&req, Backend::Bubblewrap);
     let is_bwrap = got.as_ref().ok().map(|p| p.backend) == Some(Backend::Bubblewrap);
     let is_unavail = matches!(got, Err(SandboxError::Unavailable(_)));
     assert!(is_bwrap || is_unavail, "{got:?}");
@@ -545,7 +548,7 @@ fn canonicalize_existing_working_dir() {
 #[test]
 fn find_bwrap_path_and_fallback_and_none() {
     let found = crate::bwrap::find_bwrap();
-    assert_eq!(found.is_some(), backend_available());
+    assert_eq!(found.is_some(), workspace_backend() == Backend::Bubblewrap);
 
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("bwrap");
@@ -643,7 +646,7 @@ fn run_with_unavailable_bwrap_denies() {
         },
     };
     assert!(matches!(
-        crate::policy::run_with(&req, false),
+        crate::policy::run_with(&req, Backend::Host),
         Err(SandboxError::Unavailable(_))
     ));
 }
@@ -966,4 +969,99 @@ fn host_shell_name_is_the_shell_file_name() {
     );
     assert_eq!(crate::host::shell_file_name("/usr/bin/zsh"), "zsh");
     assert_eq!(crate::host::shell_file_name("cmd.exe"), "cmd.exe");
+}
+
+#[test]
+fn pick_backend_prefers_bwrap_then_seatbelt_then_host() {
+    assert_eq!(pick_backend(true, true), Backend::Bubblewrap);
+    assert_eq!(pick_backend(false, true), Backend::Seatbelt);
+    assert_eq!(pick_backend(false, false), Backend::Host);
+    assert_eq!(backend_available(), workspace_backend() != Backend::Host);
+    assert_eq!(
+        crate::seatbelt::available(),
+        cfg!(target_os = "macos") && Path::new(crate::seatbelt::SANDBOX_EXEC).is_file()
+    );
+}
+
+#[test]
+fn seatbelt_profile_allows_writes_only_where_listed() {
+    let home = Path::new("/Users/me");
+    let profile = crate::seatbelt::profile(Path::new("/Users/me/proj"), Some(home), true);
+    assert!(profile.starts_with(
+        "(version 1)
+(allow default)
+(deny file-write*)
+"
+    ));
+    for rule in [
+        r#"(subpath "/Users/me/proj")"#,
+        r#"(subpath "/private/tmp")"#,
+        r#"(subpath "/private/var/folders")"#,
+        r#"(literal "/dev/null")"#,
+        r#"(subpath "/Users/me/.cargo")"#,
+        r#"(subpath "/Users/me/Library/Caches")"#,
+    ] {
+        assert!(
+            profile.contains(rule),
+            "missing {rule} in:
+{profile}"
+        );
+    }
+    // The home directory itself is never writable, and the network stays on.
+    assert!(!profile.contains(r#"(subpath "/Users/me")"#), "{profile}");
+    assert!(!profile.contains("network"), "{profile}");
+
+    let no_home = crate::seatbelt::profile(Path::new("/p"), None, false);
+    assert!(!no_home.contains(".cargo"), "{no_home}");
+    assert!(
+        no_home.ends_with(
+            "(deny network*)
+"
+        ),
+        "{no_home}"
+    );
+}
+
+#[test]
+fn seatbelt_profile_escapes_quotes_and_backslashes() {
+    let profile = crate::seatbelt::profile(Path::new(r#"/p/a"b\c"#), None, true);
+    assert!(profile.contains(r#"(subpath "/p/a\"b\\c")"#), "{profile}");
+}
+
+#[test]
+fn workspace_on_seatbelt_wraps_bash_in_sandbox_exec() {
+    let dir = tempfile::tempdir().unwrap();
+    let req = SandboxRequest {
+        command: "echo hi".into(),
+        working_dir: dir.path().to_path_buf(),
+        settings: SandboxSettings {
+            mode: SandboxMode::Workspace,
+            network: false,
+            fallback: SandboxFallback::Deny,
+        },
+    };
+    let prepared = prepare_with(&req, Backend::Seatbelt).expect("prepare");
+    assert_eq!(prepared.backend, Backend::Seatbelt);
+    assert_eq!(prepared.program, crate::seatbelt::SANDBOX_EXEC);
+    assert!(prepared.warning.is_none());
+    assert_eq!(prepared.args[0], "-p");
+    assert!(prepared.args[1].contains("(deny network*)"));
+    assert_eq!(prepared.args[2..], ["bash", "-c", "echo hi"]);
+    // The canonical project path is what Seatbelt matches against.
+    let cwd = std::fs::canonicalize(dir.path()).unwrap();
+    assert_eq!(prepared.working_dir, cwd);
+    let rule = crate::seatbelt::profile(&cwd, None, true);
+    let first = rule.lines().nth(4).unwrap();
+    assert!(prepared.args[1].contains(first), "{first}");
+    assert!(prepared.env.iter().any(|(k, _)| k == crate::SCRATCH_ENV));
+
+    let settings = SandboxSettings {
+        mode: SandboxMode::Workspace,
+        network: true,
+        fallback: SandboxFallback::Allow,
+    };
+    assert_eq!(
+        describe_backend_with(&settings, Backend::Seatbelt),
+        "workspace (seatbelt, network on)"
+    );
 }
