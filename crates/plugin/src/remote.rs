@@ -57,6 +57,7 @@ impl Control {
 struct Ticket {
     nonce: String,
     text: String,
+    entities: Vec<Value>,
     message_id: Option<i64>,
 }
 
@@ -104,10 +105,11 @@ pub async fn answer(control: Arc<Control>, title: &str, detail: &str) -> bool {
 
 async fn open(control: &Control, title: &str, detail: &str) -> Result<Ticket, String> {
     let nonce = new_nonce();
-    let text = truncate_chars(&format!("{title}\n{}", detail.trim()), 1900);
+    let (text, entities) = render(title, detail);
     let body = json!({
         "chat_id": control.chat,
         "text": text,
+        "entities": entities,
         "disable_web_page_preview": true,
         "reply_markup": { "inline_keyboard": [[
             { "text": "Allow", "callback_data": format!("wc:a:{nonce}") },
@@ -119,8 +121,36 @@ async fn open(control: &Control, title: &str, detail: &str) -> Result<Ticket, St
     Ok(Ticket {
         nonce,
         text,
+        entities,
         message_id,
     })
+}
+
+/// The prompt as Telegram text and entities: a backtick span of the title
+/// is inline code, the detail a block the chat can copy with one tap.
+fn render(title: &str, detail: &str) -> (String, Vec<Value>) {
+    let mut text = String::new();
+    let mut entities = Vec::new();
+    for (i, part) in title.split('`').enumerate() {
+        if i % 2 == 1 {
+            entities.push(entity("code", &text, part));
+        }
+        text.push_str(part);
+    }
+    let detail = truncate_chars(detail.trim(), 1800);
+    if !detail.is_empty() {
+        text.push('\n');
+        entities.push(entity("pre", &text, &detail));
+        text.push_str(&detail);
+    }
+    (text, entities)
+}
+
+/// An entity over `part`, which follows `before`. Telegram counts in UTF-16
+/// code units.
+fn entity(kind: &str, before: &str, part: &str) -> Value {
+    let units = |s: &str| s.encode_utf16().count();
+    json!({ "type": kind, "offset": units(before), "length": units(part) })
 }
 
 async fn wait(control: &Control, nonce: &str) -> bool {
@@ -227,7 +257,12 @@ async fn close(control: Arc<Control>, ticket: Ticket, outcome: &'static str) {
         return;
     };
     let text = format!("{}\n\n{outcome}", ticket.text);
-    let body = json!({ "chat_id": control.chat, "message_id": message_id, "text": text });
+    let body = json!({
+        "chat_id": control.chat,
+        "message_id": message_id,
+        "text": text,
+        "entities": ticket.entities,
+    });
     if let Err(e) = call(&control, "editMessageText", &body).await {
         tracing::debug!(error = %e, "telegram control: could not update the prompt");
     }

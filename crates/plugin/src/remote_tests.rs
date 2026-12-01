@@ -128,7 +128,7 @@ async fn an_allow_button_from_the_chat_answers_the_prompt() {
 
     let allowed = answer(
         control(&base, dir.path()),
-        "Permission · bash",
+        "Permission · `bash`",
         " rm -rf target ",
     )
     .await;
@@ -137,6 +137,12 @@ async fn an_allow_button_from_the_chat_answers_the_prompt() {
     let sent = wait_for_call(&calls, "sendMessage").await;
     assert_eq!(sent["chat_id"], "42");
     assert_eq!(sent["text"], "Permission · bash\nrm -rf target");
+    // The tool name is inline code, the command a copyable block.
+    let entities = json!([
+        { "type": "code", "offset": 13, "length": 4 },
+        { "type": "pre", "offset": 18, "length": 13 },
+    ]);
+    assert_eq!(sent["entities"], entities);
     let ack = wait_for_call(&calls, "answerCallbackQuery").await;
     assert_eq!(
         ack,
@@ -148,6 +154,7 @@ async fn an_allow_button_from_the_chat_answers_the_prompt() {
     let edit = wait_for_call(&calls, "editMessageText").await;
     assert_eq!(edit["message_id"], 7);
     assert_eq!(edit["text"], "Permission · bash\nrm -rf target\n\nAllowed.");
+    assert_eq!(edit["entities"], entities);
     // The answer file is consumed.
     assert_eq!(
         std::fs::read_dir(dir.path().join("telegram-control"))
@@ -193,6 +200,7 @@ async fn a_deny_button_wins_after_a_failed_poll_and_a_failed_acknowledgement() {
     let ticket = Ticket {
         nonce,
         text: "t".into(),
+        entities: Vec::new(),
         message_id: None,
     };
     close(control, ticket, "Denied.").await;
@@ -271,6 +279,24 @@ fn callbacks_are_checked_for_chat_shape_and_nonce() {
     let (a, b) = (new_nonce(), new_nonce());
     assert!(is_nonce(&a) && is_nonce(&b));
     assert_ne!(a, b);
+}
+
+#[test]
+fn render_counts_entities_in_utf16_units_and_skips_an_empty_detail() {
+    // The emoji is two UTF-16 units, so the block starts at 4 + 1.
+    let (text, entities) = render("😀 `x`", "ğ😀");
+    assert_eq!(text, "😀 x\nğ😀");
+    assert_eq!(
+        json!(entities),
+        json!([
+            { "type": "code", "offset": 3, "length": 1 },
+            { "type": "pre", "offset": 5, "length": 3 },
+        ])
+    );
+    assert_eq!(
+        render("Permission", "  "),
+        ("Permission".to_string(), vec![])
+    );
 }
 
 #[test]
