@@ -62,8 +62,8 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 clap.workspace = true
 grep-searcher.workspace = true
 grep-regex.workspace = true
-grep-printer = { version = "=0.3.1", default-features = false }
-globset = "=0.4.21"
+grep-printer = { version = "=0.3.2", default-features = false }
+globset = "=0.4.22"
 walkdir = "=2.5.1"
 uucore = "=0.12.0"
 uu_cat = "=0.12.0"
