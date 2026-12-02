@@ -1631,7 +1631,7 @@ dependencies = [
  "itertools 0.15.0",
  "nix 0.31.3",
  "onig",
- "parse_datetime 0.17.0",
+ "parse_datetime",
  "regex",
  "rustix",
  "thiserror 2.0.21",
@@ -3540,17 +3540,6 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link",
-]
-
-[[package]]
-name = "parse_datetime"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "503fd4c8b0685e5eb32a8276533611f63e3b44768e9e8724e73f6852c2542f82"
-dependencies = [
- "jiff",
- "num-traits",
- "winnow",
 ]
 
 [[package]]
@@ -6028,19 +6017,19 @@ dependencies = [
 
 [[package]]
 name = "uu_touch"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1784987c9ae4beeb3153c173e5866e1907752180289f6d219cc6c1223ae7a5f0"
+checksum = "98d36c5c3487b79f5799c857995e560ec8d642fc05046e061501d6b64b34d1b6"
 dependencies = [
  "clap",
  "filetime",
  "fluent",
  "jiff",
  "libc",
- "parse_datetime 0.16.0",
+ "parse_datetime",
  "rustix",
  "thiserror 2.0.21",
- "uucore 0.12.0",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
