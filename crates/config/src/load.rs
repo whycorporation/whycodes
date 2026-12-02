@@ -422,7 +422,8 @@ impl Config {
         }
 
         // Layer 3: project config
-        if let Some(project) = Self::load_project_layer(project_dir) {
+        if let Some(mut project) = Self::load_project_layer(project_dir) {
+            crate::trust::drop_untrusted_programs(&mut project, project_dir);
             config = config.merge_with(&project);
         }
         // `.whycodes/rules/*.md` stream rules overlay the config tables.

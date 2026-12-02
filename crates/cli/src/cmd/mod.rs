@@ -19,6 +19,7 @@ mod run;
 mod serve;
 mod session;
 mod slop;
+mod trust;
 #[cfg(feature = "self-update")]
 mod upgrade;
 
@@ -92,6 +93,7 @@ pub(crate) async fn dispatch_command(cmd: &Commands, cli: &Cli) -> anyhow::Resul
         Commands::Stats => session::cmd_stats().await,
         Commands::Debug { json, tools } => debug::cmd_debug(*json, *tools).await,
         Commands::Rules { cmd } => rules::cmd_rules(cli, cmd),
+        Commands::Trust { revoke } => trust::cmd_trust(&helpers::resolve_dir(cli), *revoke),
         Commands::Slop { base, json } => slop::cmd_slop(cli, base.as_deref(), *json).await,
         #[cfg(feature = "self-update")]
         Commands::Upgrade => upgrade::cmd_upgrade().await,

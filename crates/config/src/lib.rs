@@ -9,6 +9,7 @@ mod load;
 mod merge;
 mod patch;
 mod stream_rules;
+pub mod trust;
 mod types;
 mod validate;
 

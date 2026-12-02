@@ -306,6 +306,13 @@ pub enum Commands {
         tools: bool,
     },
 
+    /// Allow this project's config to start its MCP and LSP servers
+    Trust {
+        /// Forget the trust given to this project
+        #[arg(long)]
+        revoke: bool,
+    },
+
     /// Stream rules: list them, or test which would fire on a text
     Rules {
         #[command(subcommand)]

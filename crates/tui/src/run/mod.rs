@@ -468,6 +468,31 @@ fn key_conflict_notice(app: &mut TuiApp, dir: &std::path::Path) {
     }
 }
 
+/// Say in the chat which programs the project config defines that were not
+/// started, and how to allow them.
+fn untrusted_project_notice(app: &mut TuiApp, programs: &[String]) {
+    if programs.is_empty() {
+        return;
+    }
+    let mut text = format!(
+        "This project's config defines {} MCP/LSP server(s). They were not started, because the project is not trusted yet:
+",
+        programs.len()
+    );
+    for program in programs {
+        text.push_str(&format!(
+            "  {program}
+"
+        ));
+    }
+    text.push_str("Review them, then run `whycodes trust` in this directory and restart.");
+    app.add_message(crate::app::ChatRole::System, text);
+    app.toasts.push(
+        crate::toast::ToastKind::Warning,
+        "Project servers not started: see chat".to_string(),
+    );
+}
+
 pub enum TurnOutcome {
     Ok {
         text: String,
@@ -743,6 +768,10 @@ pub async fn run(opts: TuiRunOptions) -> anyhow::Result<TuiExit> {
     if !headless && let Ok(dir) = Config::data_dir() {
         key_conflict_notice(&mut app, &dir);
     }
+    untrusted_project_notice(
+        &mut app,
+        &whycodes_config::trust::untrusted_programs(&project_dir),
+    );
 
     if !bench_clock {
         whycodes_core::logging::emit(

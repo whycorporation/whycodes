@@ -11581,6 +11581,24 @@ fn a_bash_call_that_finished_in_the_foreground_is_not_a_task() {
 }
 
 #[test]
+fn untrusted_project_notice_lists_the_servers_in_the_chat() {
+    let mut app = TuiApp::from_config(crate::config::TuiAppConfig::default());
+    untrusted_project_notice(&mut app, &[]);
+    assert!(app.messages.is_empty());
+    untrusted_project_notice(&mut app, &["mcp_servers.git: {}".to_string()]);
+    let text = &app.messages.last().expect("notice").content;
+    assert!(text.contains("defines 1 MCP/LSP server(s)"), "{text}");
+    assert!(
+        text.contains(
+            "  mcp_servers.git: {}
+"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("`whycodes trust`"), "{text}");
+}
+
+#[test]
 fn key_conflict_notice_sets_status_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = TuiApp::from_config(crate::config::TuiAppConfig::default());

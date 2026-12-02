@@ -418,6 +418,7 @@ fn command_needs_multi_thread(cli: &Cli) -> bool {
             | Commands::Stats
             | Commands::Debug { .. }
             | Commands::Rules { .. }
+            | Commands::Trust { .. }
             | Commands::Slop { .. }
             | Commands::Completions { .. } => false,
         },
