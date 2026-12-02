@@ -239,3 +239,66 @@ async fn yes_no_prompters_map_to_allow_and_deny() {
     assert!(!PermissionReply::Replied.allowed());
     assert_eq!(PermissionReply::from(false), PermissionReply::Deny);
 }
+
+/// Answers after `delay`, or never.
+struct FakeRemote(Option<(std::time::Duration, bool)>);
+
+impl RemoteApprover for FakeRemote {
+    fn answer<'a>(&'a self, _title: &'a str, _detail: &'a str) -> PermissionAskFuture<'a> {
+        Box::pin(async move {
+            match self.0 {
+                Some((delay, allow)) => {
+                    tokio::time::sleep(delay).await;
+                    allow
+                }
+                None => std::future::pending().await,
+            }
+        })
+    }
+}
+
+fn remote_prompter(
+    remote: FakeRemote,
+) -> (
+    ChannelPermissionPrompter,
+    mpsc::UnboundedReceiver<PermissionRequest>,
+) {
+    let cfg = whycodes_config::NotifyConfig {
+        on: vec!["need_input".into()],
+        discord_webhook: Some("https://example.invalid/webhook".into()),
+        ..Default::default()
+    };
+    let (prompter, rx) = ChannelPermissionPrompter::new();
+    let prompter = prompter
+        .with_notify(crate::notify::handle_from_config(&cfg))
+        .with_remote(Some(Arc::new(remote)));
+    (prompter, rx)
+}
+
+#[tokio::test]
+async fn a_remote_answer_wins_and_closes_the_ui_request() {
+    for allow in [true, false] {
+        let delay = std::time::Duration::from_millis(20);
+        let (prompter, mut rx) = remote_prompter(FakeRemote(Some((delay, allow))));
+        let ask = tokio::spawn(async move { prompter.ask_reply("bash", "ls").await });
+        let req = rx.recv().await.expect("request");
+        assert_eq!(ask.await.unwrap(), PermissionReply::from(allow));
+        // The UI sees that nobody waits for its answer any more.
+        assert!(req.reply.is_closed());
+    }
+}
+
+#[tokio::test]
+async fn the_ui_answer_wins_while_the_remote_is_silent() {
+    let (prompter, mut rx) = remote_prompter(FakeRemote(None));
+    let ask = tokio::spawn(async move { prompter.ask_reply("bash", "ls").await });
+    let req = rx.recv().await.expect("request");
+    req.reply.send(PermissionReply::Replied).unwrap();
+    assert_eq!(ask.await.unwrap(), PermissionReply::Replied);
+
+    // A UI that went away denies, as without a remote.
+    let (prompter, mut rx) = remote_prompter(FakeRemote(None));
+    let ask = tokio::spawn(async move { prompter.ask_reply("bash", "ls").await });
+    drop(rx.recv().await.expect("request"));
+    assert_eq!(ask.await.unwrap(), PermissionReply::Deny);
+}

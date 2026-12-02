@@ -47,7 +47,18 @@ pub trait PermissionPrompter: Send + Sync {
     }
 }
 
+/// A second place an ask can be answered from while the UI shows it
+/// (Telegram buttons).
+pub trait RemoteApprover: Send + Sync {
+    /// Resolves with the remote answer. Never resolves when there is none,
+    /// so the UI's answer wins the race.
+    fn answer<'a>(&'a self, title: &'a str, detail: &'a str) -> PermissionAskFuture<'a>;
+}
+
 /// A pending permission request for the TUI (or other UI) to fulfill.
+///
+/// `reply` is closed without an answer when a [`RemoteApprover`] answered
+/// first; the UI drops such a request.
 pub struct PermissionRequest {
     pub tool_name: String,
     pub detail: String,
@@ -58,12 +69,24 @@ pub struct PermissionRequest {
 pub struct ChannelPermissionPrompter {
     tx: mpsc::UnboundedSender<PermissionRequest>,
     notify: Option<NotifyHandle>,
+    remote: Option<Arc<dyn RemoteApprover>>,
 }
 
 impl ChannelPermissionPrompter {
     pub fn new() -> (Self, mpsc::UnboundedReceiver<PermissionRequest>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        (Self { tx, notify: None }, rx)
+        let prompter = Self {
+            tx,
+            notify: None,
+            remote: None,
+        };
+        (prompter, rx)
+    }
+
+    /// Also take the answer from `remote`, whichever comes first.
+    pub fn with_remote(mut self, remote: Option<Arc<dyn RemoteApprover>>) -> Self {
+        self.remote = remote;
+        self
     }
 
     pub fn with_notify(mut self, notify: NotifyHandle) -> Self {
@@ -79,8 +102,13 @@ impl PermissionPrompter for ChannelPermissionPrompter {
 
     fn ask_reply<'a>(&'a self, tool_name: &'a str, detail: &'a str) -> PermissionReplyFuture<'a> {
         Box::pin(async move {
+            let title = format!("Permission · `{tool_name}`");
             if let Some(cfg) = self.notify.as_deref() {
-                spawn_need_input_wait(cfg, &format!("Permission · `{tool_name}`"), detail);
+                // The remote prompt is the Telegram message for this ask.
+                match &self.remote {
+                    Some(_) => spawn_need_input_wait(&cfg.without_telegram(), &title, detail),
+                    None => spawn_need_input_wait(cfg, &title, detail),
+                }
             }
             let (reply_tx, reply_rx) = oneshot::channel();
             if self
@@ -94,7 +122,13 @@ impl PermissionPrompter for ChannelPermissionPrompter {
             {
                 return PermissionReply::Deny;
             }
-            reply_rx.await.unwrap_or(PermissionReply::Deny)
+            let Some(remote) = &self.remote else {
+                return reply_rx.await.unwrap_or(PermissionReply::Deny);
+            };
+            tokio::select! {
+                local = reply_rx => local.unwrap_or(PermissionReply::Deny),
+                allow = remote.answer(&title, detail) => PermissionReply::from(allow),
+            }
         })
     }
 }

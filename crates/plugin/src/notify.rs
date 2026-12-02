@@ -102,7 +102,7 @@ fn format_message(payload: &NotifyPayload) -> String {
     truncate_chars(&s, 1900)
 }
 
-fn truncate_chars(s: &str, max: usize) -> String {
+pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
     let n = s.chars().count();
     if n <= max {
         return s.to_string();
@@ -130,9 +130,13 @@ async fn post_discord(url: &str, content: &str, timeout: Duration) -> Result<(),
 }
 
 /// Fixed Telegram Bot API origin; only tests substitute a different base.
-const TELEGRAM_API_BASE: &str = "https://api.telegram.org";
+pub(crate) const TELEGRAM_API_BASE: &str = "https://api.telegram.org";
 
 fn telegram_send_url(base: &str, token: &str) -> Result<String, String> {
+    telegram_method_url(base, token, "sendMessage")
+}
+
+pub(crate) fn telegram_method_url(base: &str, token: &str, method: &str) -> Result<String, String> {
     if token.is_empty()
         || token.contains('/')
         || token.contains('?')
@@ -143,7 +147,7 @@ fn telegram_send_url(base: &str, token: &str) -> Result<String, String> {
     {
         return Err("telegram bot token contains invalid characters".into());
     }
-    Ok(format!("{base}/bot{token}/sendMessage"))
+    Ok(format!("{base}/bot{token}/{method}"))
 }
 
 async fn post_telegram(
@@ -164,8 +168,10 @@ async fn post_telegram(
 
 /// Shared reqwest-error → String mapper; a named fn (not a closure) so an
 /// unreachable branch (client build failure) cannot hold a coverage region.
-fn err_string(e: reqwest::Error) -> String {
-    e.to_string()
+/// The URL is dropped: it carries the bot token or the webhook secret, and
+/// the message ends up in the logs.
+pub(crate) fn err_string(e: reqwest::Error) -> String {
+    e.without_url().to_string()
 }
 
 async fn post_json(
@@ -204,6 +210,21 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
     use std::thread;
+
+    #[tokio::test]
+    async fn a_failed_request_does_not_put_the_url_secret_in_the_error() {
+        // Bind and drop: nothing listens on this port any more.
+        let port = {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            listener.local_addr().expect("addr").port()
+        };
+        let url = format!("http://127.0.0.1:{port}/botSECRET-TOKEN/sendMessage");
+        let err = post_json(&url, &json!({}), Duration::from_secs(5), None)
+            .await
+            .unwrap_err();
+        assert!(!err.contains("SECRET-TOKEN"), "{err}");
+        assert!(!err.contains("127.0.0.1"), "{err}");
+    }
 
     fn capture_post(status_line: &'static str) -> (String, Arc<Mutex<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock HTTP");

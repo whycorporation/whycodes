@@ -352,6 +352,7 @@ secret fields are expanded from the environment after load.
 | `telegram_bot_token` | — | `WHYCODES_NOTIFY_TELEGRAM_BOT_TOKEN` | Telegram bot token. Unset skips Telegram; validation requires the chat id with it. |
 | `telegram_chat_id` | — | `WHYCODES_NOTIFY_TELEGRAM_CHAT_ID` | Telegram chat, group or channel id. Unset skips Telegram; validation requires the token with it. |
 | `timeout_secs` | `8` | `WHYCODES_NOTIFY_TIMEOUT_SECS` (clamped 1–60) | HTTP timeout per channel. Validation reports `0` or values above 60 from the files. |
+| `telegram_control` | — | `WHYCODES_NOTIFY_TELEGRAM_CONTROL` (`1/0`) | `true` sends TUI permission prompts to the Telegram chat with Allow / Deny buttons and takes the first answer (terminal or Telegram). Needs the Telegram pair, not an `on` event. Global config and environment only: ignored in a project config, and turned off by a project config that changes the bot token or chat id. |
 | `desktop` | — | `WHYCODES_NOTIFY_DESKTOP` (`1/0`) | `true` raises a terminal desktop notification (OSC 9 / OSC 777) from the TUI for the `on` events while the window is not focused. Unset means off. |
 
 ## `[tui]`, `[tui.key_bindings]`, `[tui.agent_colors]`
