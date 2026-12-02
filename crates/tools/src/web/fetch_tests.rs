@@ -211,3 +211,101 @@ async fn fetch_connect_error_and_html_fallback() {
     let unclosed = strip_tag_blocks("<script>alert(1)", &["script"]);
     assert!(unclosed.contains("alert") || unclosed.contains("<script"));
 }
+
+/// A loopback server that answers one connection per entry of `replies`.
+fn serve(replies: Vec<String>) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for reply in replies {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 2048];
+            let read = stream.read(&mut buf);
+            let wrote = stream.write_all(reply.as_bytes());
+            assert!(read.is_ok() && wrote.is_ok());
+        }
+    });
+    addr
+}
+
+fn redirect(location: &str) -> String {
+    format!(
+        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+}
+
+fn page(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+async fn fetch(ctx: &ToolContext, url: String) -> ToolResult {
+    WebFetchTool::new()
+        .execute(json!({ "url": url }), ctx)
+        .await
+}
+
+#[tokio::test]
+async fn a_redirect_is_followed_and_the_final_url_reported() {
+    let ctx = ToolContext::unsandboxed("/");
+    // A relative Location resolves against the page that sent it.
+    let addr = serve(vec![redirect("/landed"), page("arrived")]);
+    let out = fetch(&ctx, format!("http://{addr}/start")).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(out.content.contains("arrived"), "{}", out.content);
+    let first_line = format!("URL: http://{addr}/landed\n");
+    assert!(out.content.starts_with(&first_line), "{}", out.content);
+
+    // A 304 has no Location: it is the answer, not a hop.
+    let not_modified =
+        "HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let addr = serve(vec![not_modified.to_string()]);
+    let out = fetch(&ctx, format!("http://{addr}/cached")).await;
+    assert!(out.content.contains("Status: 304"), "{}", out.content);
+}
+
+#[tokio::test]
+async fn a_redirect_to_a_host_the_policy_blocks_is_not_followed() {
+    let mut ctx = ToolContext::unsandboxed("/");
+    ctx.network = NetworkPolicy {
+        allowlist: vec!["127.0.0.1".into()],
+        denylist: vec![],
+    };
+    let addr = serve(vec![redirect("http://internal.example/secret")]);
+    let out = fetch(&ctx, format!("http://{addr}/start")).await;
+    assert!(out.is_error, "{}", out.content);
+    assert!(
+        out.content
+            .contains("Network policy blocked host `internal.example`"),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn a_redirect_loop_stops_after_the_limit() {
+    let ctx = ToolContext::unsandboxed("/");
+    let addr = serve(vec![redirect("/again"); MAX_REDIRECTS + 1]);
+    let out = fetch(&ctx, format!("http://{addr}/again")).await;
+    assert!(out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains("more than 10 redirects"),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn a_body_is_cut_at_the_byte_limit() {
+    let addr = serve(vec![page(&"x".repeat(4000))]);
+    let response = fetch_client()
+        .get(format!("http://{addr}/big"))
+        .send()
+        .await
+        .unwrap();
+    let body = read_fetch_body(response, 100).await.unwrap();
+    assert_eq!(body.len(), 100);
+}

@@ -12,13 +12,70 @@ pub(crate) fn http_client() -> &'static reqwest::Client {
 }
 
 fn build_http_client() -> Option<reqwest::Client> {
+    client_builder().build().ok()
+}
+
+fn client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(concat!("whycodes-webfetch/", env!("CARGO_PKG_VERSION")))
         .pool_max_idle_per_host(4)
         .tcp_nodelay(true)
         .connect_timeout(std::time::Duration::from_secs(10))
-        .build()
-        .ok()
+}
+
+/// Redirects one fetch may follow.
+const MAX_REDIRECTS: usize = 10;
+/// A whole fetch, body included.
+const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Most of a body that is read; the tool result is cut far below this.
+const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
+
+/// The fetch tool's client. It follows no redirect itself: [`get_checked`]
+/// does, so every hop passes the network policy.
+fn fetch_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        let no_redirects = client_builder().redirect(reqwest::redirect::Policy::none());
+        client_from_build(no_redirects.build().ok())
+    })
+}
+
+/// GET `url` and follow its redirects by hand, checking each hop against the
+/// network policy before it is requested. Returns the final URL too.
+async fn get_checked(ctx: &ToolContext, url: &str) -> Result<(String, reqwest::Response), String> {
+    let mut current = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        ctx.network.check_url(&current)?;
+        let request = fetch_client()
+            .get(&current)
+            .header(
+                reqwest::header::ACCEPT,
+                "application/json, text/markdown;q=0.9, text/plain;q=0.8, text/html;q=0.5, */*;q=0.1",
+            )
+            .timeout(FETCH_TIMEOUT);
+        let response = request.send().await.map_err(fetch_send_error)?;
+        match redirect_target(&response) {
+            Some(next) => current = next,
+            None => return Ok((current, response)),
+        }
+    }
+    Err(format!(
+        "Error fetching URL: more than {MAX_REDIRECTS} redirects from {url}"
+    ))
+}
+
+fn fetch_send_error(e: reqwest::Error) -> String {
+    format!("Error fetching URL: {e}")
+}
+
+/// Where a redirect response points, resolved against its own URL.
+fn redirect_target(response: &reqwest::Response) -> Option<String> {
+    if !response.status().is_redirection() {
+        return None;
+    }
+    let location = response.headers().get(reqwest::header::LOCATION)?;
+    let next = response.url().join(location.to_str().ok()?).ok()?;
+    Some(next.to_string())
 }
 
 fn client_from_build(built: Option<reqwest::Client>) -> reqwest::Client {
@@ -92,21 +149,9 @@ impl Tool for WebFetchTool {
                 };
             }
 
-            if let Err(msg) = ctx.network.check_url(url) {
-                return ToolResult {
-                    tool_call_id: String::new(),
-                    content: msg,
-                    is_error: true,
-                };
-            }
-
-            let request = http_client().get(url).header(
-            reqwest::header::ACCEPT,
-            "application/json, text/markdown;q=0.9, text/plain;q=0.8, text/html;q=0.5, */*;q=0.1",
-        );
-
-            match request.send().await {
-                Ok(response) => {
+            match get_checked(ctx, url).await {
+                Ok((url, response)) => {
+                    let url = url.as_str();
                     let status = response.status();
                     let content_type = response
                         .headers()
@@ -120,12 +165,12 @@ impl Tool for WebFetchTool {
                         !status.is_success(),
                         &content_type,
                         max_length,
-                        read_fetch_body(response).await,
+                        read_fetch_body(response, MAX_BODY_BYTES).await,
                     )
                 }
-                Err(e) => ToolResult {
+                Err(content) => ToolResult {
                     tool_call_id: String::new(),
-                    content: format!("Error fetching URL: {e}"),
+                    content,
                     is_error: true,
                 },
             }
@@ -133,11 +178,19 @@ impl Tool for WebFetchTool {
     }
 }
 
-async fn read_fetch_body(response: reqwest::Response) -> Result<Vec<u8>, String> {
-    match response.bytes().await {
-        Ok(body) => Ok(body.to_vec()),
-        Err(e) => Err(fetch_body_error(&e.to_string())),
+/// The body, read in chunks and cut at `limit` bytes: a huge or endless
+/// response is not held in memory.
+async fn read_fetch_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    while body.len() < limit {
+        match response.chunk().await {
+            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+            Ok(None) => break,
+            Err(e) => return Err(fetch_body_error(&e.to_string())),
+        }
     }
+    body.truncate(limit);
+    Ok(body)
 }
 
 fn fetch_body_error(e: &str) -> String {
