@@ -179,7 +179,7 @@ fn history_from_session_empty_content_and_limit_noop() {
     let hist = history_from_session(&s, Some(8));
     assert_eq!(hist.messages.len(), 1);
     assert_eq!(hist.messages[0].role, "assistant");
-    assert_eq!(hist.messages[0].content, "");
+    assert_eq!(hist.messages[0].content, "[tool call: read]");
     assert_eq!(hist.messages[0].tool_call_id.as_deref(), Some("t"));
     assert_eq!(hist.messages[0].name.as_deref(), Some("read"));
 }
@@ -854,4 +854,67 @@ async fn a_run_is_cancelled_when_its_client_leaves() {
         .await
         .expect("the turn kept running after its client left");
     assert!(!session.messages.is_empty());
+}
+
+#[test]
+fn history_text_keeps_every_text_and_marks_what_is_not_text() {
+    use whycodes_core::types::{ContentBlock, ImageSource, MessageContent};
+    let plain = MessageContent::Text("hello".into());
+    assert_eq!(history_text(&plain), "hello");
+    let blocks = MessageContent::Blocks(vec![
+        ContentBlock::Thinking {
+            text: "hidden".into(),
+            signature: None,
+        },
+        ContentBlock::RedactedThinking {
+            data: "opaque".into(),
+        },
+        ContentBlock::Text {
+            text: "first".into(),
+        },
+        ContentBlock::ToolUse {
+            id: "t".into(),
+            name: "read".into(),
+            input: serde_json::json!({}),
+        },
+        ContentBlock::ToolResult {
+            tool_use_id: "t".into(),
+            content: "file body".into(),
+            is_error: None,
+        },
+        ContentBlock::Image {
+            source: ImageSource::Url {
+                url: "http://example.invalid/x.png".into(),
+            },
+        },
+        ContentBlock::Compaction {
+            content: "summary".into(),
+            raw: serde_json::json!({}),
+        },
+        ContentBlock::Text {
+            text: "second".into(),
+        },
+    ]);
+    assert_eq!(
+        history_text(&blocks),
+        "first\n[tool call: read]\nfile body\n[image]\nsummary\nsecond"
+    );
+}
+
+#[tokio::test]
+async fn health_and_the_session_list_say_when_the_database_is_out() {
+    let home = crate::http_tests::IsolatedHome::new();
+    let state = crate::http_tests::test_state();
+    assert!(health(State(state.clone())).await.storage_ok);
+    assert!(!list_sessions(State(state.clone())).await.partial);
+
+    // The data dir is a file: the database cannot be opened.
+    let blocked = home.path().join("blocked");
+    std::fs::write(&blocked, "x").unwrap();
+    unsafe { std::env::set_var("WHYCODES_HOME", &blocked) };
+    let hs = health(State(state.clone())).await;
+    let listed = list_sessions(State(state)).await;
+    unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
+    assert!(hs.healthy && !hs.storage_ok);
+    assert!(listed.partial);
 }
