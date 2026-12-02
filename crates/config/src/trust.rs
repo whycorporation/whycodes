@@ -91,11 +91,13 @@ pub(crate) fn drop_untrusted_programs(project: &mut Config, project_dir: &Path) 
     }
     project.mcp_servers.clear();
     project.lsp.servers.clear();
-    tracing::warn!(
+    // Built outside the macro: its arguments only run with a subscriber.
+    let msg = format!(
         "Not starting {} program(s) defined by the project config at {}: run `whycodes trust` there to review and allow them.",
         untrusted.len(),
         project_dir.display()
     );
+    tracing::warn!("{msg}");
 }
 
 /// Record the project's current program definitions as trusted and return
