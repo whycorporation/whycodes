@@ -21,6 +21,15 @@ pub struct Handshake {
     pub uptime_secs: u64,
     #[serde(default)]
     pub sessions_in_memory: usize,
+    /// False when the daemon cannot open its session database: saved
+    /// sessions are then missing from the list and nothing is persisted.
+    /// A daemon older than this field omits it.
+    #[serde(default = "storage_ok_default")]
+    pub storage_ok: bool,
+}
+
+fn storage_ok_default() -> bool {
+    true
 }
 
 /// Stable error codes. Branch on these, not on the diagnostic message.
@@ -152,6 +161,8 @@ pub enum SdkEvent {
 pub struct CreateSessionRequest {
     #[serde(default)]
     pub project: Option<String>,
+    /// `false` skips the save at creation. It does not keep the session out
+    /// of the database: the first run saves it.
     #[serde(default)]
     pub persist: Option<bool>,
 }
@@ -175,6 +186,10 @@ pub struct SessionInfo {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionList {
     pub sessions: Vec<SessionInfo>,
+    /// True when the session database could not be read, so only the
+    /// sessions in memory are listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 /// `POST /v1/sessions/:id/run` body.
@@ -482,9 +497,28 @@ mod tests {
             project: "/tmp".into(),
             uptime_secs: 1,
             sessions_in_memory: 0,
+            storage_ok: false,
         };
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["protocol"], 1);
+        assert_eq!(v["storage_ok"], false);
+        // A daemon from before the field is taken to have working storage.
+        let old: Handshake = serde_json::from_str(
+            r#"{"protocol":1,"version":"0.1.0","healthy":true,"project":"/tmp"}"#,
+        )
+        .unwrap();
+        assert!(old.storage_ok);
+
+        // `partial` is only on the wire when it is set.
+        let full = SessionList::default();
+        assert_eq!(serde_json::to_string(&full).unwrap(), r#"{"sessions":[]}"#);
+        let partial = SessionList {
+            sessions: vec![],
+            partial: true,
+        };
+        let json = serde_json::to_string(&partial).unwrap();
+        assert_eq!(json, r#"{"sessions":[],"partial":true}"#);
+        assert_eq!(serde_json::from_str::<SessionList>(&json).unwrap(), partial);
     }
 
     #[test]

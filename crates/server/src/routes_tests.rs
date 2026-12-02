@@ -855,3 +855,39 @@ fn a_symlinked_share_is_not_served() {
         Some(shares.join("real.md"))
     );
 }
+
+#[test]
+fn a_request_can_lower_the_daemon_turn_limit_but_not_raise_it() {
+    assert_eq!(run_turn_limit(None, None), None);
+    assert_eq!(run_turn_limit(Some(3), None), Some(3));
+    assert_eq!(run_turn_limit(None, Some(5)), Some(5));
+    assert_eq!(run_turn_limit(Some(3), Some(5)), Some(3));
+    assert_eq!(run_turn_limit(Some(50), Some(5)), Some(5));
+    assert_eq!(run_turn_limit(Some(0), Some(5)), Some(1));
+}
+
+#[tokio::test]
+async fn a_new_session_reports_whether_it_was_really_written() {
+    let home = crate::http_tests::IsolatedHome::new();
+    let state = crate::http_tests::test_state();
+    let new = |persist| {
+        create_session(
+            State(state.clone()),
+            Json(CreateSessionRequest {
+                project: None,
+                persist,
+            }),
+        )
+    };
+    assert_eq!(new(None).await["persisted"], true);
+    assert_eq!(new(Some(false)).await["persisted"], false);
+
+    // The data dir is a file: the save fails, and the answer says so.
+    let blocked = home.path().join("blocked");
+    std::fs::write(&blocked, "x").unwrap();
+    unsafe { std::env::set_var("WHYCODES_HOME", &blocked) };
+    let created = new(Some(true)).await;
+    unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
+    assert_eq!(created["persisted"], false);
+    assert!(created["session_id"].is_string());
+}

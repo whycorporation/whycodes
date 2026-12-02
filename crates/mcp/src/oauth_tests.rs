@@ -271,8 +271,11 @@ async fn refreshed_token_is_returned_even_if_saving_fails() {
     .await
     .unwrap();
     expire(dir.path());
-    // The store writes through `auth.json.tmp`; a directory there breaks it.
-    std::fs::create_dir(dir.path().join("mcp").join("auth.json.tmp")).unwrap();
+    // The store locks `auth.json.lock` before it writes; a directory there
+    // breaks the write.
+    let lock = dir.path().join("mcp").join("auth.json.lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
     assert_eq!(bearer("docs", dir.path()).await.as_deref(), Some("at2"));
 }
 
