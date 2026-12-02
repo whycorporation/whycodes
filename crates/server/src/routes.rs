@@ -91,7 +91,9 @@ fn find_share_file_in(dirs: &[PathBuf], id: &str, ext: &str) -> Option<PathBuf> 
     }
     for dir in dirs {
         let p = dir.join(format!("{id}.{ext}"));
-        if p.exists() {
+        // A share is a file written here, never a link: a cloned repository
+        // could ship one pointing at any file this user can read.
+        if std::fs::symlink_metadata(&p).is_ok_and(|m| !m.file_type().is_symlink()) {
             return Some(p);
         }
     }

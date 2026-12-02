@@ -837,3 +837,21 @@ fn share_ids_that_leave_the_share_dir_find_nothing() {
         assert_eq!(find_share_file_in(&dirs, id, "json"), None, "{id}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_share_is_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret.txt");
+    std::fs::write(&secret, "token").unwrap();
+    let shares = dir.path().join("shares");
+    std::fs::create_dir(&shares).unwrap();
+    std::os::unix::fs::symlink(&secret, shares.join("leak.md")).unwrap();
+    std::fs::write(shares.join("real.md"), "# shared").unwrap();
+    let dirs = [shares.clone()];
+    assert_eq!(find_share_file_in(&dirs, "leak", "md"), None);
+    assert_eq!(
+        find_share_file_in(&dirs, "real", "md"),
+        Some(shares.join("real.md"))
+    );
+}

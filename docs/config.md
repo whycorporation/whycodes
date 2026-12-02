@@ -121,6 +121,10 @@ A map keyed by provider id. When a table omits `name`, the key is used.
 
 ## `[providers.<name>.credentials]`
 
+Global config only: a project config's `credentials` table is ignored, so a
+repository cannot choose which environment variable a provider's key is read
+from.
+
 | Key | Default | Env override | Meaning |
 |---|---|---|---|
 | `order` | `[]` | — | Credential names tried in order (`interactive`, `ci`, …). Names from `env` that are not listed follow; with neither, the single name `default` maps to `<NAME>_API_KEY`. |

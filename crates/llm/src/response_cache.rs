@@ -4,8 +4,9 @@
 //! state. Title, compact, retain, and tools-free chat can replay.
 //!
 //! Semantic match uses the same hashed n-gram embed as `whycodes-memory`
-//! (no ONNX). Same system + tool-name set is required so a similar question
-//! in a different project cannot leak.
+//! (no ONNX). Same system + tool-name set and the same conversation before
+//! the question are required, so a similar question in a different project
+//! or after a different history cannot leak.
 
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
@@ -13,7 +14,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rustc_hash::FxHasher;
-use whycodes_core::types::{ContentBlock, LlmRequest, LlmResponse, MessageContent, Role, Usage};
+use whycodes_core::types::{
+    ContentBlock, ImageSource, LlmRequest, LlmResponse, MessageContent, Role, Usage,
+};
 
 const DIM: usize = 64;
 const TTL: Duration = Duration::from_secs(600);
@@ -33,6 +36,7 @@ struct Entry {
     tool_sig: u64,
     system_sig: u64,
     model_sig: u64,
+    context_sig: u64,
     text: String,
     at: Instant,
 }
@@ -84,6 +88,7 @@ impl ResponseCache {
         let tool_sig = tool_sig(request);
         let system_sig = fnv1a_64(request.system.as_bytes());
         let model_sig = fnv1a_64(model.as_bytes());
+        let context_sig = context_sig(request);
         let query = last_user_text(request);
         let embed = embed(query, DIM);
         let now = Instant::now();
@@ -101,7 +106,9 @@ impl ResponseCache {
 
         let mut best: Option<(usize, f32)> = None;
         for (i, e) in guard.iter().enumerate() {
-            if e.tool_sig != tool_sig || e.system_sig != system_sig || e.model_sig != model_sig {
+            let same_setup =
+                e.tool_sig == tool_sig && e.system_sig == system_sig && e.model_sig == model_sig;
+            if !same_setup || e.context_sig != context_sig {
                 continue;
             }
             let s = cosine(&embed, &e.embed);
@@ -151,6 +158,7 @@ impl ResponseCache {
             tool_sig: tool_sig(request),
             system_sig: fnv1a_64(request.system.as_bytes()),
             model_sig: fnv1a_64(model.as_bytes()),
+            context_sig: context_sig(request),
             text: text.to_string(),
             at: now,
         });
@@ -258,22 +266,44 @@ fn exact_key(request: &LlmRequest, model: &str) -> u64 {
     let mut h = FxHasher::default();
     model.hash(&mut h);
     request.system.hash(&mut h);
-    for msg in request.messages.iter() {
-        match msg.role {
-            Role::System => 0u8.hash(&mut h),
-            Role::User => 1u8.hash(&mut h),
-            Role::Assistant => 2u8.hash(&mut h),
-            Role::Tool => 3u8.hash(&mut h),
-        }
-        hash_content(&mut h, &msg.content);
-        if let Some(id) = &msg.tool_call_id {
-            id.hash(&mut h);
-        }
-    }
+    hash_messages(&mut h, request, None);
     for t in request.tools.iter() {
         t.name.hash(&mut h);
     }
     h.finish()
+}
+
+/// Everything a paraphrase of the last question must share with a cached
+/// entry: the conversation before it. A last question that is not plain
+/// text (an image, a tool result) is part of the context too, so it only
+/// matches itself.
+fn context_sig(request: &LlmRequest) -> u64 {
+    let question = request
+        .messages
+        .iter()
+        .rposition(|m| m.role == Role::User)
+        .filter(|&i| matches!(request.messages[i].content, MessageContent::Text(_)));
+    let mut h = FxHasher::default();
+    hash_messages(&mut h, request, question);
+    h.finish()
+}
+
+/// Hash every message; the content of the one at `skip` is left out.
+fn hash_messages(h: &mut FxHasher, request: &LlmRequest, skip: Option<usize>) {
+    for (i, msg) in request.messages.iter().enumerate() {
+        match msg.role {
+            Role::System => 0u8.hash(h),
+            Role::User => 1u8.hash(h),
+            Role::Assistant => 2u8.hash(h),
+            Role::Tool => 3u8.hash(h),
+        }
+        if skip != Some(i) {
+            hash_content(h, &msg.content);
+        }
+        if let Some(id) = &msg.tool_call_id {
+            id.hash(h);
+        }
+    }
 }
 
 fn hash_content(h: &mut FxHasher, content: &MessageContent) {
@@ -297,8 +327,15 @@ fn hash_content(h: &mut FxHasher, content: &MessageContent) {
                         content.hash(h);
                         is_error.hash(h);
                     }
-                    ContentBlock::Image { .. } => {
-                        0x49u8.hash(h); // 'I' — images differ by presence only
+                    ContentBlock::Image { source } => {
+                        0x49u8.hash(h);
+                        match source {
+                            ImageSource::Base64 { media_type, data } => {
+                                media_type.hash(h);
+                                data.hash(h);
+                            }
+                            ImageSource::Url { url } => url.hash(h),
+                        }
                     }
                     ContentBlock::Thinking { text, signature } => {
                         0x54u8.hash(h);
