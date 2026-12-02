@@ -97,7 +97,7 @@ pub async fn register_mcp_tools(
 /// How long one server may take to connect and list its tools. `npx -y`
 /// can download the server first, so this is generous; nothing waits on it
 /// in the foreground for long (the TUI loads servers in the background).
-pub(crate) const SERVER_START_TIMEOUT: Duration = Duration::from_secs(60);
+pub const SERVER_START_TIMEOUT: Duration = Duration::from_secs(60);
 
 async fn register_mcp_tools_within(
     executor: &mut ToolExecutor,
