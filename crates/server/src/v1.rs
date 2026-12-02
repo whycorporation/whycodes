@@ -35,6 +35,7 @@ pub async fn health(State(state): State<AppState>) -> Json<Handshake> {
         project: state.project_dir.display().to_string(),
         uptime_secs: state.started_at.elapsed().as_secs(),
         sessions_in_memory: state.list_session_ids().len(),
+        storage_ok: AppState::open_db().is_some(),
     })
 }
 
@@ -44,12 +45,12 @@ pub async fn list_sessions(State(state): State<AppState>) -> Json<SessionList> {
     for id in &ids {
         push_live_v1_session(&mut sessions, state.get_session(id)).await;
     }
-    push_db_v1_sessions(
-        &mut sessions,
-        &ids,
-        AppState::open_db().and_then(|db| db.list_sessions().ok()),
-    );
-    Json(SessionList { sessions })
+    let rows = AppState::open_db().and_then(|db| db.list_sessions().ok());
+    // Without the database only the live sessions are known: say so, or an
+    // outage reads as "this user has no saved sessions".
+    let partial = rows.is_none();
+    push_db_v1_sessions(&mut sessions, &ids, rows);
+    Json(SessionList { sessions, partial })
 }
 
 async fn push_live_v1_session(
@@ -206,7 +207,7 @@ pub async fn run(
         return Ok(Sse::new(stream).keep_alive(keep).into_response());
     }
 
-    let max_turns = req.max_turns.or(state.max_turns).map(|n| n.max(1));
+    let max_turns = crate::routes::run_turn_limit(req.max_turns, state.max_turns);
     let auto_approve = req.auto_approve.unwrap_or(false);
     let agent = Arc::clone(&state.agent);
     let warm_minutes = state.config.session.cache_warm_minutes;
@@ -376,6 +377,29 @@ fn session_or_default_model(state: &AppState, session_id: &str) -> (String, Stri
     default_provider_model(&state.config)
 }
 
+/// A message as one string for the transcript: every text block, and a
+/// short marker for what is not text, so a tool-only or image-only message
+/// does not read as empty.
+fn history_text(content: &whycodes_core::types::MessageContent) -> String {
+    use whycodes_core::types::ContentBlock;
+    let blocks = match content {
+        whycodes_core::types::MessageContent::Text(text) => return text.clone(),
+        whycodes_core::types::MessageContent::Blocks(blocks) => blocks,
+    };
+    let mut parts = Vec::new();
+    for block in blocks {
+        match block {
+            ContentBlock::Text { text } => parts.push(text.clone()),
+            ContentBlock::Compaction { content, .. } => parts.push(content.clone()),
+            ContentBlock::ToolUse { name, .. } => parts.push(format!("[tool call: {name}]")),
+            ContentBlock::ToolResult { content, .. } => parts.push(content.clone()),
+            ContentBlock::Image { .. } => parts.push("[image]".to_string()),
+            ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {}
+        }
+    }
+    parts.join("\n")
+}
+
 fn history_from_session(
     s: &whycodes_session::session::Session,
     limit: Option<usize>,
@@ -385,7 +409,7 @@ fn history_from_session(
         .iter()
         .map(|m| HistoryMessage {
             role: format!("{:?}", m.role).to_lowercase(),
-            content: m.content.as_text().unwrap_or("").to_string(),
+            content: history_text(&m.content),
             tool_call_id: m.tool_call_id.clone(),
             name: m.name.clone(),
         })

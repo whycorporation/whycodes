@@ -51,6 +51,8 @@ export type Handshake = {
   project: string;
   uptime_secs: number;
   sessions_in_memory: number;
+  /** False when the daemon cannot open its session database. */
+  storage_ok: boolean;
 };
 
 export type SessionInfo = {
@@ -64,6 +66,8 @@ export type SessionInfo = {
 
 export type SessionList = {
   sessions: SessionInfo[];
+  /** True when the session database could not be read: only live sessions are listed. */
+  partial?: boolean;
 };
 
 export type RunOptions = {
@@ -411,6 +415,7 @@ export function parseHandshake(value: unknown): Handshake | null {
     project: str(obj, "project"),
     uptime_secs: num(obj, "uptime_secs"),
     sessions_in_memory: num(obj, "sessions_in_memory"),
+    storage_ok: bool(obj, "storage_ok", true),
   };
 }
 
