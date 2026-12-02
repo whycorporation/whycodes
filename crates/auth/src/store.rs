@@ -52,12 +52,23 @@ impl TokenStore {
     fn write_file(&self, file: &StoreFile) -> Result<()> {
         let parent = self.path.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(parent)?;
-        let tmp = self.path.with_extension("json.tmp");
         let content = serde_json::to_string_pretty(file)?;
-        std::fs::write(&tmp, content)?;
-        set_owner_only(&tmp)?;
-        std::fs::rename(&tmp, &self.path)?;
+        write_private(&self.path, content.as_bytes())?;
         Ok(())
+    }
+
+    /// Hold the store for one read-modify-write. Other processes (a second
+    /// session refreshing its token) wait, so no update is lost.
+    fn lock(&self) -> Result<std::fs::File> {
+        let parent = self.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.path.with_extension("json.lock"))?;
+        file.lock()?;
+        Ok(file)
     }
 
     /// Refuse to use a store that other users can read.
@@ -84,6 +95,7 @@ impl TokenStore {
 
     /// Insert or replace the auth for a provider.
     pub fn set(&self, provider: &str, auth: ProviderAuth) -> Result<()> {
+        let _held = self.lock()?;
         let mut file = self.read_file()?;
         file.providers.insert(provider.to_string(), auth);
         self.write_file(&file)
@@ -91,6 +103,7 @@ impl TokenStore {
 
     /// Remove the auth for a provider. Returns true when one existed.
     pub fn remove(&self, provider: &str) -> Result<bool> {
+        let _held = self.lock()?;
         let mut file = self.read_file()?;
         let removed = file.providers.remove(provider).is_some();
         if removed {
@@ -104,6 +117,36 @@ impl TokenStore {
         let file = self.read_file()?;
         Ok(file.providers.into_iter().collect())
     }
+}
+
+/// Replace `path` with `content` through a temp file that is owner-only
+/// from the moment it exists and has a name no other writer uses.
+pub(crate) fn write_private(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let unique = format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp = path.with_extension(unique);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&tmp)?;
+    let written = file.write_all(content);
+    drop(file);
+    let replaced = written.and_then(|()| std::fs::rename(&tmp, path));
+    if replaced.is_err() {
+        let removed = std::fs::remove_file(&tmp);
+        tracing::debug!(
+            ?removed,
+            "auth store: temp file dropped after a failed write"
+        );
+    }
+    replaced
 }
 
 #[cfg(unix)]
