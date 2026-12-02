@@ -62,3 +62,24 @@ fn connect_token_prefers_the_env_then_this_projects_lock_for_that_port() {
     );
     assert_eq!(connect_token(None, dir.path(), "http://localhost"), None);
 }
+
+#[test]
+fn mcp_startup_lines_name_the_wait_and_each_failed_server() {
+    assert!(mcp_wait_line(0).is_none());
+    let line = mcp_wait_line(2).unwrap();
+    assert!(line.starts_with("Connecting 2 MCP server(s)"), "{line}");
+
+    let failure = |hint: &str| whycodes_agent::mcp_load::McpFailure {
+        server: "git".into(),
+        error: "no answer within 60 s".into(),
+        hint: hint.into(),
+    };
+    assert!(mcp_failure_lines(&[]).is_empty());
+    assert_eq!(
+        mcp_failure_lines(&[failure(""), failure("check the command")]),
+        [
+            "warning: MCP server `git` did not connect: no answer within 60 s",
+            "warning: MCP server `git` did not connect: no answer within 60 s (check the command)",
+        ]
+    );
+}

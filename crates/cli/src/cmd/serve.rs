@@ -172,9 +172,17 @@ pub(crate) async fn cmd_serve(port: u16, no_takeover: bool) -> anyhow::Result<()
         }) as Arc<dyn PermissionPrompter>)
         .with_question_prompter(Arc::new(question_prompter) as Arc<dyn QuestionPrompter>)
         .with_file_index(file_index)
-        .with_plugins(Some(&project_dir))
-        .with_mcp(&config)
-        .await;
+        .with_plugins(Some(&project_dir));
+    // The daemon answers nothing until the servers are connected or timed
+    // out: say what it waits for, and which servers it starts without.
+    if let Some(line) = mcp_wait_line(config.mcp_servers.len()) {
+        eprintln!("{line}");
+    }
+    let loaded = agent.begin_mcp_load(&config).await;
+    for line in mcp_failure_lines(loaded.failures()) {
+        eprintln!("{line}");
+    }
+    agent.finish_mcp_load(loaded);
     let (provider, model) = whycodes_server::routes::default_provider_model(&config);
     agent.set_route(&provider, &model);
 
@@ -320,6 +328,32 @@ pub(crate) fn serve_start_line(port: u16) -> String {
         "•".bold(),
         port.to_string().cyan()
     )
+}
+
+/// What `serve` prints before it connects the configured MCP servers.
+pub(crate) fn mcp_wait_line(servers: usize) -> Option<String> {
+    let limit = whycodes_agent::mcp_load::SERVER_START_TIMEOUT.as_secs();
+    (servers > 0).then(|| {
+        format!("Connecting {servers} MCP server(s) before accepting requests (up to {limit} s)...")
+    })
+}
+
+/// One line per MCP server that did not connect.
+pub(crate) fn mcp_failure_lines(failures: &[whycodes_agent::mcp_load::McpFailure]) -> Vec<String> {
+    failures
+        .iter()
+        .map(|f| {
+            let hint = if f.hint.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", f.hint)
+            };
+            format!(
+                "warning: MCP server `{}` did not connect: {}{hint}",
+                f.server, f.error
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn serve_endpoint_lines(port: u16, addr: &str) -> Vec<String> {
