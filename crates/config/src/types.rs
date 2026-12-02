@@ -454,7 +454,8 @@ pub struct SecurityConfig {
     #[serde(default = "default_true_bool")]
     pub sandbox_network: bool,
 
-    /// When the requested sandbox cannot be applied (no `bwrap`, non-Linux):
+    /// When the requested sandbox cannot be applied (no `bwrap` on Linux, or
+    /// Windows):
     /// `allow` (default — warn and run on host) or `deny` (fail the tool call).
     #[serde(default = "default_sandbox_fallback")]
     pub sandbox_fallback: String,

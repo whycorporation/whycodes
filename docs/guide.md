@@ -1561,15 +1561,21 @@ version control (add it to `.gitignore`).
 ### Shell OS sandbox
 
 Default `security.sandbox = "workspace"`. On Linux this uses
-[bubblewrap](https://github.com/containers/bubblewrap):
+[bubblewrap](https://github.com/containers/bubblewrap); on macOS it uses
+Seatbelt (`/usr/bin/sandbox-exec`, part of the system):
 
 | Mode | Behaviour |
 |---|---|
 | `workspace` (default) | Project is read-write; the rest of the host is read-only; `/tmp` is a private tmpfs. Common toolchain caches (`~/.cargo`, `~/.npm`, …) stay writable. |
 | `off` | Host shell with no namespace isolation (`bash -c` on Unix; on Windows Git Bash, the embedded shell, or `cmd.exe /C` — never WSL). |
 
+On macOS there is no private `/tmp`: the temp directories (`/tmp`,
+`$TMPDIR`) and `~/Library/Caches` stay writable, and everything else outside
+the project is read-only.
+
 Network is allowed inside the sandbox by default. Set
-`sandbox_network = false` to cut TCP/UDP (`--unshare-net`). Dedicated
+`sandbox_network = false` to cut TCP/UDP (`--unshare-net`; `deny network*` on
+macOS). Dedicated
 tools (`webfetch`, `websearch`) are unchanged by this flag.
 
 ```toml
@@ -1591,8 +1597,9 @@ sandbox_fallback = "allow"            # allow | deny (when bwrap is missing)
 | `WHYCODES_NETWORK_ALLOWLIST` | comma/space-separated host patterns |
 | `WHYCODES_NETWORK_DENYLIST` | comma/space-separated host patterns |
 
-If `bwrap` is missing (or you are on macOS/Windows), `sandbox_fallback =
-"allow"` warns and runs on the host; `"deny"` fails the tool call.
+If `bwrap` is missing on Linux (or you are on Windows, which has no
+backend yet), `sandbox_fallback = "allow"` warns and runs on the host;
+`"deny"` fails the tool call.
 This is not a multi-tenant security boundary — it reduces blast radius.
 
 On Windows the host shell is **not** WSL. WhyCodes picks, in order:
