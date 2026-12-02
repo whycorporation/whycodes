@@ -42,10 +42,25 @@ fn persist_error(e: &dyn std::fmt::Display) -> String {
     e.to_string()
 }
 
-pub(crate) fn warn_persist(context: &str, result: Result<(), String>) {
-    if let Err(e) = result {
-        tracing::warn!(error = %e, "{context}");
+/// Log a failed save; `true` when the session was written.
+pub(crate) fn warn_persist(context: &str, result: Result<(), String>) -> bool {
+    match result {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(error = %e, "{context}");
+            false
+        }
     }
+}
+
+/// Steps one run may take. The daemon's own limit is a ceiling: a request
+/// can ask for fewer, not for more.
+pub(crate) fn run_turn_limit(requested: Option<usize>, ceiling: Option<usize>) -> Option<usize> {
+    let limit = match (requested, ceiling) {
+        (Some(requested), Some(ceiling)) => Some(requested.min(ceiling)),
+        (requested, ceiling) => requested.or(ceiling),
+    };
+    limit.map(|n| n.max(1))
 }
 
 fn read_share_or(path: &std::path::Path, fallback: &str) -> String {
@@ -299,18 +314,17 @@ pub async fn create_session(
     let session = Session::new(project, prompt);
     let id = session.id.clone();
     let title = session.title.clone();
-    let persist = req.persist.unwrap_or(true);
-    if persist {
-        warn_persist(
+    // What was written, not what was asked for.
+    let persisted = req.persist.unwrap_or(true)
+        && warn_persist(
             "serve: failed to persist new session",
             save_session(&session),
         );
-    }
     state.insert_session(session);
     Json(serde_json::json!({
         "session_id": id,
         "title": title,
-        "persisted": persist,
+        "persisted": persisted,
     }))
 }
 
@@ -416,7 +430,7 @@ pub async fn chat(
         return Ok(Sse::new(stream).keep_alive(keep).into_response());
     }
 
-    let max_turns = req.max_turns.or(state.max_turns).map(|n| n.max(1));
+    let max_turns = run_turn_limit(req.max_turns, state.max_turns);
     let agent = Arc::clone(&state.agent);
     let warm_minutes = state.config.session.cache_warm_minutes;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();

@@ -38,6 +38,7 @@ async fn health(axum::extract::State(mode): axum::extract::State<Mode>) -> impl 
             project: "/tmp".into(),
             uptime_secs: 1,
             sessions_in_memory: 0,
+            storage_ok: true,
         })
         .into_response(),
         _ => Json(Handshake {
@@ -47,6 +48,7 @@ async fn health(axum::extract::State(mode): axum::extract::State<Mode>) -> impl 
             project: "/tmp".into(),
             uptime_secs: 1,
             sessions_in_memory: 1,
+            storage_ok: true,
         })
         .into_response(),
     }
@@ -62,6 +64,7 @@ async fn list_sessions() -> Json<SessionList> {
             updated_at: None,
             source: Some("memory".into()),
         }],
+        partial: false,
     })
 }
 
@@ -247,6 +250,7 @@ async fn healthy() -> Json<Handshake> {
         project: "/test".into(),
         uptime_secs: 1,
         sessions_in_memory: 0,
+        storage_ok: true,
     })
 }
 
@@ -1244,6 +1248,7 @@ async fn guarded_health(headers: axum::http::HeaderMap) -> impl IntoResponse {
         project: "/tmp".into(),
         uptime_secs: 1,
         sessions_in_memory: 0,
+        storage_ok: true,
     })
     .into_response()
 }
