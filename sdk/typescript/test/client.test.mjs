@@ -26,6 +26,10 @@ test("protocol major is 1", () => {
     sessions_in_memory: 0,
   });
   assert.equal(hs?.protocol, 1);
+  // A daemon from before `storage_ok` is taken to have working storage.
+  assert.equal(hs?.storage_ok, true);
+  const down = parseHandshake({ protocol: 1, storage_ok: false });
+  assert.equal(down?.storage_ok, false);
 });
 
 test("error codes and known evs are non-empty", () => {
