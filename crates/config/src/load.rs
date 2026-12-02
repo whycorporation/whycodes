@@ -190,7 +190,7 @@ pub(crate) fn project_trust_warning(path: &Path, dropped: &[String]) -> Option<S
         return None;
     }
     Some(format!(
-        "Ignoring {} from project config at {}: provider endpoints and headers, hooks, a looser approval_mode and notify.telegram_control are read only from the global config.",
+        "Ignoring {} from project config at {}: provider endpoints, headers and credentials, hooks, a looser approval_mode and notify.telegram_control are read only from the global config.",
         dropped.join(", "),
         path.display()
     ))
