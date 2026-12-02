@@ -206,7 +206,7 @@ pub async fn run(
         return Ok(Sse::new(stream).keep_alive(keep).into_response());
     }
 
-    let max_turns = req.max_turns.or(state.max_turns).map(|n| n.max(1));
+    let max_turns = crate::routes::run_turn_limit(req.max_turns, state.max_turns);
     let auto_approve = req.auto_approve.unwrap_or(false);
     let agent = Arc::clone(&state.agent);
     let warm_minutes = state.config.session.cache_warm_minutes;

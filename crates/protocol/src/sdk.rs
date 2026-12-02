@@ -152,6 +152,8 @@ pub enum SdkEvent {
 pub struct CreateSessionRequest {
     #[serde(default)]
     pub project: Option<String>,
+    /// `false` skips the save at creation. It does not keep the session out
+    /// of the database: the first run saves it.
     #[serde(default)]
     pub persist: Option<bool>,
 }
