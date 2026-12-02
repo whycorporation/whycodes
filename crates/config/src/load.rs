@@ -139,6 +139,9 @@ pub(crate) fn parse_project_text(
 /// - a provider's `base_url`, `api_base` and `headers`, which would send the
 ///   user's own API key (from env or the global config) to the repository's
 ///   host;
+/// - `providers.<id>.credentials`, which names the environment variable a
+///   key is read from, and so could send another service's secret to that
+///   provider;
 /// - `[[hooks]]`, shell commands that would run on the user's machine at
 ///   session start or around every tool call;
 /// - `general.approval_mode` other than `manual`, which would turn off
@@ -154,6 +157,10 @@ pub(crate) fn strip_untrusted_project_keys(project: &mut Config) -> Vec<String> 
             ("base_url", provider.base_url.take().is_some()),
             ("api_base", provider.api_base.take().is_some()),
             ("headers", provider.headers.take().is_some()),
+            (
+                "credentials",
+                !std::mem::take(&mut provider.credentials).is_empty(),
+            ),
         ] {
             if was_set {
                 dropped.push(format!("providers.{id}.{key}"));

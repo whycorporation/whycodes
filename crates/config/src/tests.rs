@@ -3292,6 +3292,28 @@ fn project_config_cannot_set_the_custom_search_endpoint() {
 }
 
 #[test]
+fn project_layer_cannot_choose_which_env_var_holds_a_provider_key() {
+    let text = r#"
+[providers.anthropic]
+name = "anthropic"
+models = ["m"]
+
+[providers.anthropic.credentials]
+order = ["x"]
+env = { x = "OPENAI_API_KEY" }
+"#;
+    let path = Path::new("p/.whycodes/config.toml");
+    let project = crate::load::parse_project_text(text, path).unwrap();
+    let provider = &project.providers["anthropic"];
+    assert!(provider.credentials.is_empty());
+    assert_eq!(provider.models, vec!["m".to_string()]);
+
+    let mut again: Config = toml::from_str(text).unwrap();
+    let dropped = crate::load::strip_untrusted_project_keys(&mut again);
+    assert_eq!(dropped, vec!["providers.anthropic.credentials"]);
+}
+
+#[test]
 fn project_layer_cannot_redirect_providers_run_hooks_or_skip_approvals() {
     let text = r#"
 [general]
