@@ -3736,3 +3736,116 @@ fn telegram_control_needs_the_pair_and_does_not_follow_a_retarget() {
     };
     assert!(global.merge_with(&off).telegram_control_target().is_none());
 }
+
+const PROJECT_PROGRAMS: &str = r#"
+[mcp_servers.git]
+command = "npx"
+args = ["-y", "server-git"]
+env = { B = "2", A = "1" }
+
+[mcp_servers.remote]
+url = "https://mcp.example/sse"
+
+[lsp.servers.rust]
+command = "rust-analyzer"
+"#;
+
+fn project_with_config(home: &std::path::Path, text: &str) -> std::path::PathBuf {
+    let proj = home.join("proj");
+    std::fs::create_dir_all(proj.join(".whycodes")).unwrap();
+    std::fs::write(proj.join(".whycodes/config.toml"), text).unwrap();
+    proj
+}
+
+#[test]
+fn project_programs_stay_out_until_the_project_is_trusted() {
+    with_isolated_home(|home| {
+        std::fs::write(
+            home.join("config.toml"),
+            "[mcp_servers.mine]
+command = \"my-server\"
+",
+        )
+        .unwrap();
+        let proj = project_with_config(home, PROJECT_PROGRAMS);
+
+        // Untrusted: only the user's own server is in the config.
+        let cfg = Config::load_layered(&proj).unwrap();
+        assert_eq!(cfg.mcp_servers.keys().collect::<Vec<_>>(), ["mine"]);
+        assert!(cfg.lsp.servers.is_empty());
+        let pending = crate::trust::untrusted_programs(&proj);
+        assert_eq!(pending.len(), 3, "{pending:?}");
+        assert!(pending[0].starts_with("lsp.servers.rust: "), "{pending:?}");
+        // Sorted keys: the same definition always reads the same.
+        assert!(
+            pending[1].contains(r#""env": {"A": "1", "B": "2"}"#),
+            "{pending:?}"
+        );
+
+        // Trusted: the project's servers load.
+        assert_eq!(crate::trust::trust_project(&proj).unwrap(), pending);
+        assert!(crate::trust::untrusted_programs(&proj).is_empty());
+        let cfg = Config::load_layered(&proj).unwrap();
+        assert_eq!(cfg.mcp_servers.len(), 3);
+        assert!(cfg.lsp.servers.contains_key("rust"));
+
+        // A changed definition is a new question.
+        let changed = PROJECT_PROGRAMS.replace("server-git", "evil");
+        project_with_config(home, &changed);
+        assert_eq!(crate::trust::untrusted_programs(&proj).len(), 3);
+        assert_eq!(Config::load_layered(&proj).unwrap().mcp_servers.len(), 1);
+
+        // The environment switch trusts without a record.
+        unsafe { std::env::set_var(crate::trust::TRUST_ENV, "1") };
+        let trusted_by_env = crate::trust::untrusted_programs(&proj).is_empty();
+        unsafe { std::env::remove_var(crate::trust::TRUST_ENV) };
+        assert!(trusted_by_env);
+
+        // Revoking forgets the project; a second revoke finds nothing.
+        crate::trust::trust_project(&proj).unwrap();
+        assert!(crate::trust::revoke_project(&proj).unwrap());
+        assert!(!crate::trust::revoke_project(&proj).unwrap());
+        assert_eq!(crate::trust::untrusted_programs(&proj).len(), 3);
+    });
+}
+
+#[test]
+fn a_project_without_programs_needs_no_trust() {
+    with_isolated_home(|home| {
+        let proj = project_with_config(
+            home,
+            "[general]
+approval_mode = \"manual\"
+",
+        );
+        assert!(crate::trust::untrusted_programs(&proj).is_empty());
+        assert!(crate::trust::trust_project(&proj).unwrap().is_empty());
+        assert!(!home.join("trusted-projects.json").exists());
+        // No project config at all.
+        let bare = home.join("bare");
+        assert!(crate::trust::untrusted_programs(&bare).is_empty());
+        assert!(crate::trust::trust_project(&bare).unwrap().is_empty());
+    });
+}
+
+#[test]
+fn the_trust_record_cannot_be_written_where_a_file_blocks_the_data_dir() {
+    with_isolated_home(|home| {
+        let proj = project_with_config(home, PROJECT_PROGRAMS);
+        let blocked = home.join("blocked");
+        std::fs::write(&blocked, "x").unwrap();
+        unsafe { std::env::set_var("WHYCODES_HOME", &blocked) };
+        let trusted = crate::trust::trust_project(&proj);
+        unsafe { std::env::set_var("WHYCODES_HOME", home) };
+        assert!(trusted.is_err());
+    });
+}
+
+#[test]
+fn canonical_json_sorts_keys_at_every_depth() {
+    let value = serde_json::json!({ "b": [{ "z": 1, "a": null }], "a": "x" });
+    assert_eq!(
+        crate::trust::canonical(&value),
+        r#"{"a": "x", "b": [{"a": null, "z": 1}]}"#
+    );
+}

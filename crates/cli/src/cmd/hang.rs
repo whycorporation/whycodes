@@ -40,6 +40,7 @@ pub(crate) fn is_short_command(cli: &crate::Cli) -> bool {
             | Commands::Stats
             | Commands::Debug { .. }
             | Commands::Rules { .. }
+            | Commands::Trust { .. }
             | Commands::Slop { .. }
             | Commands::Completions { .. }
             | Commands::Generate { .. }

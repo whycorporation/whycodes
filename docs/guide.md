@@ -1127,6 +1127,11 @@ mode = "primary"
 # delta_loc = 800
 ```
 
+MCP and LSP servers defined in a project's `.whycodes/config.toml` start
+only after you run `whycodes trust` in that project: a cloned repository
+cannot start programs on its own. Servers in your global config always
+load. See [Project trust](config.md).
+
 Remote MCP servers that use OAuth: run `whycodes mcp login <name>`. WhyCodes
 finds the server's authorization server (protected-resource metadata, or
 the server's own origin for older servers), registers itself as a client,

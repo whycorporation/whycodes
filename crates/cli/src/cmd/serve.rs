@@ -106,6 +106,9 @@ pub(crate) async fn cmd_connect(
 pub(crate) fn serve_config(project_dir: &std::path::Path) -> anyhow::Result<Config> {
     let mut config = Config::load_layered(project_dir)?;
     config.load_command_files(project_dir);
+    if let Some(notice) = super::trust::untrusted_notice(project_dir) {
+        eprintln!("{notice}");
+    }
     Ok(config)
 }
 
