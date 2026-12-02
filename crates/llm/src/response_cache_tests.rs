@@ -318,3 +318,75 @@ fn exact_key_covers_compaction_blocks() {
     };
     assert_ne!(exact_key(&with("a"), "m"), exact_key(&with("b"), "m"));
 }
+
+fn image(url: &str) -> ContentBlock {
+    ContentBlock::Image {
+        source: whycodes_core::types::ImageSource::Url { url: url.into() },
+    }
+}
+
+fn base64_image(data: &str) -> ContentBlock {
+    ContentBlock::Image {
+        source: whycodes_core::types::ImageSource::Base64 {
+            media_type: "image/png".into(),
+            data: data.into(),
+        },
+    }
+}
+
+#[test]
+fn a_paraphrase_after_a_different_history_misses() {
+    let cache = ResponseCache::new();
+    let chat = |secret: &str, question: &str| {
+        full_req(
+            "sys",
+            vec![
+                msg(Role::User, MessageContent::Text(secret.into())),
+                msg(Role::Assistant, MessageContent::Text("noted".into())),
+                msg(Role::User, MessageContent::Text(question.into())),
+            ],
+            vec![],
+        )
+    };
+    let asked = chat("the port is 8080", "what is the port number");
+    cache.store(&asked, "haiku", "8080");
+    // Same history, near-identical question: the semantic path still hits.
+    let again = chat("the port is 8080", "what's the port number");
+    assert_eq!(
+        cache.lookup(&again, "haiku").map(|c| c.text).as_deref(),
+        Some("8080")
+    );
+    // Another conversation asking the same thing gets no borrowed answer.
+    let other = chat("the port is 9999", "what's the port number");
+    assert!(cache.lookup(&other, "haiku").is_none());
+}
+
+#[test]
+fn different_images_do_not_share_an_answer() {
+    let cache = ResponseCache::new();
+    let ask = |picture: ContentBlock| {
+        let text = ContentBlock::Text {
+            text: "what is in this picture".into(),
+        };
+        full_req(
+            "sys",
+            vec![msg(Role::User, MessageContent::Blocks(vec![picture, text]))],
+            vec![],
+        )
+    };
+    cache.store(
+        &ask(image("http://example.invalid/cat.png")),
+        "haiku",
+        "a cat",
+    );
+    assert!(
+        cache
+            .lookup(&ask(image("http://example.invalid/dog.png")), "haiku")
+            .is_none()
+    );
+    assert!(cache.lookup(&ask(base64_image("AAAA")), "haiku").is_none());
+    cache.store(&ask(base64_image("AAAA")), "haiku", "a dot");
+    assert!(cache.lookup(&ask(base64_image("BBBB")), "haiku").is_none());
+    let hit = cache.lookup(&ask(base64_image("AAAA")), "haiku");
+    assert_eq!(hit.map(|c| c.text).as_deref(), Some("a dot"));
+}

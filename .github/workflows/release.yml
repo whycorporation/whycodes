@@ -1,8 +1,9 @@
 name: Release
 
+# Read-only by default: the build jobs run third-party actions and need no
+# write access. Each job that writes asks for it itself.
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 on:
   push:
@@ -110,6 +111,9 @@ jobs:
     if: github.repository == 'whycorporation/whycodes'
     runs-on: self-hosted
     timeout-minutes: 10
+    # Creates the GitHub release.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
