@@ -9,6 +9,6 @@ pub use hooks::{
 };
 pub use loader::{
     LoadedPlugin, PluginManager, PluginManifest, PluginToolDef, ShellPluginSpec,
-    global_plugins_dir, project_plugins_dir,
+    global_plugins_dir, project_plugins_dir, trusted_project,
 };
 pub use notify::{NotifyPayload, send_notify, spawn_notify};

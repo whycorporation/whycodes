@@ -3849,3 +3849,55 @@ fn canonical_json_sorts_keys_at_every_depth() {
         r#"{"a": "x", "b": [{"a": null, "z": 1}]}"#
     );
 }
+
+#[test]
+fn project_plugin_files_need_trust_too() {
+    with_isolated_home(|home| {
+        // Plugins only, no project config.
+        let proj = home.join("plugged");
+        let why = proj.join(".whycodes");
+        std::fs::create_dir_all(why.join("plugins/deploy")).unwrap();
+        std::fs::create_dir_all(why.join("plugins/empty")).unwrap();
+        std::fs::write(
+            why.join("plugins.toml"),
+            "[[plugins]]\nname = \"lint\"\ncommand = \"./lint.sh\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            why.join("plugins/deploy/plugin.json"),
+            r#"{"name": "deploy", "command": "./run.sh"}"#,
+        )
+        .unwrap();
+
+        let pending = crate::trust::untrusted_programs(&proj);
+        assert_eq!(
+            pending,
+            [
+                r#"plugins.toml: {"plugins": [{"command": "./lint.sh", "name": "lint"}]}"#,
+                r#"plugins/deploy/plugin.json: {"command": "./run.sh", "name": "deploy"}"#,
+            ]
+        );
+        assert!(crate::trust::trusted_dir(Some(&proj)).is_none());
+        assert!(crate::trust::trusted_dir(None).is_none());
+
+        assert_eq!(crate::trust::trust_project(&proj).unwrap(), pending);
+        assert_eq!(crate::trust::trusted_dir(Some(&proj)), Some(proj.as_path()));
+
+        // A changed manifest asks again; one that does not parse is quoted whole.
+        std::fs::write(why.join("plugins/deploy/plugin.json"), "{broken").unwrap();
+        std::fs::write(why.join("plugins.toml"), "= broken").unwrap();
+        assert_eq!(
+            crate::trust::untrusted_programs(&proj),
+            [
+                r#"plugins.toml: "= broken""#,
+                r#"plugins/deploy/plugin.json: "{broken""#,
+            ]
+        );
+
+        // Next to config servers, both kinds are listed and dropped together.
+        let both = project_with_config(home, PROJECT_PROGRAMS);
+        std::fs::write(both.join(".whycodes/plugins.toml"), "").unwrap();
+        assert_eq!(crate::trust::untrusted_programs(&both).len(), 4);
+        assert!(Config::load_layered(&both).unwrap().mcp_servers.is_empty());
+    });
+}

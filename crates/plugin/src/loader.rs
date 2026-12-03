@@ -232,6 +232,13 @@ pub fn project_plugins_dir(project: &Path) -> PathBuf {
     whycodes_core::project_dir(project).join("plugins")
 }
 
+/// The project whose plugin files may be loaded: `project` once the user
+/// trusted it (`whycodes trust`), or when it has no plugin files and no
+/// servers of its own. A cloned repository cannot add commands by itself.
+pub fn trusted_project(project: Option<&Path>) -> Option<&Path> {
+    whycodes_config::trust::trusted_dir(project)
+}
+
 fn load_plugin_dir(dir: &Path) -> Option<LoadedPlugin> {
     for name in ["plugin.json", "manifest.json"] {
         let mf = dir.join(name);
@@ -439,6 +446,13 @@ mod tests {
         write_plugin(tmp.path(), "bad", r#"{"name":"","command":"echo x"}"#);
         let mut mgr = PluginManager::new();
         assert_eq!(mgr.discover_dir(tmp.path()), 0);
+    }
+
+    #[test]
+    fn a_project_without_plugin_files_needs_no_trust() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(trusted_project(Some(tmp.path())), Some(tmp.path()));
+        assert!(trusted_project(None).is_none());
     }
 
     #[test]

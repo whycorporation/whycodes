@@ -82,6 +82,7 @@ pub struct ListedPlugin {
 
 /// Same merge order as [`crate::executor::ToolExecutor::register_config_plugins`].
 pub fn list_shell_plugins(project_dir: Option<&std::path::Path>) -> Vec<ListedPlugin> {
+    let project_dir = whycodes_plugin::trusted_project(project_dir);
     let mut by_name = std::collections::BTreeMap::new();
 
     let toml = match project_dir {

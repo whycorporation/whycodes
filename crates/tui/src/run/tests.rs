@@ -11587,7 +11587,10 @@ fn untrusted_project_notice_lists_the_servers_in_the_chat() {
     assert!(app.messages.is_empty());
     untrusted_project_notice(&mut app, &["mcp_servers.git: {}".to_string()]);
     let text = &app.messages.last().expect("notice").content;
-    assert!(text.contains("defines 1 MCP/LSP server(s)"), "{text}");
+    assert!(
+        text.contains("defines 1 server or plugin definition(s)"),
+        "{text}"
+    );
     assert!(
         text.contains(
             "  mcp_servers.git: {}

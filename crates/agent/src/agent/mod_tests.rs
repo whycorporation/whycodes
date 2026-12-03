@@ -2058,6 +2058,8 @@ fn set_file_index_mutates_in_place() {
 
 #[test]
 fn with_plugins_registers_from_isolated_home() {
+    // The project's own plugin files load only for a trusted project.
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
     let home = tempfile::tempdir().unwrap();
     unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
     let dir = tempfile::tempdir().unwrap();
@@ -2082,6 +2084,8 @@ description = "coverage plugin"
 
 #[tokio::test]
 async fn with_mcp_and_load_mcp_register_plugins_without_servers() {
+    // The project's own plugin files load only for a trusted project.
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
     let home = tempfile::tempdir().unwrap();
     unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
     let dir = tempfile::tempdir().unwrap();
@@ -2398,6 +2402,8 @@ async fn execute_schedule_after_secs_sleeps_then_runs() {
 
 #[test]
 fn hydrate_plugins_replaces_executor_when_plugins_exist() {
+    // The project's own plugin files load only for a trusted project.
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
     let home = tempfile::tempdir().unwrap();
     unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
     let dir = tempfile::tempdir().unwrap();
@@ -3027,6 +3033,8 @@ fn apply_config_logs_debug_fields() {
 
 #[test]
 fn with_plugins_registers_when_present() {
+    // The project's own plugin files load only for a trusted project.
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
     let dir = tempfile::tempdir().unwrap();
     let prev = std::env::var_os("WHYCODES_HOME");
     unsafe { std::env::set_var("WHYCODES_HOME", dir.path()) };

@@ -1,10 +1,11 @@
-//! Which projects may start programs from their own config.
+//! Which projects may start programs from their own files.
 //!
-//! `<project>/.whycodes/config.toml` comes with a cloned repository. Its
-//! `[mcp_servers]` and `[lsp.servers]` tables name programs to run and
-//! endpoints to connect to, so they are left out of the layered config until
-//! the user trusts the project (`whycodes trust`). The trust is recorded with
-//! the exact definitions: a change to them asks again.
+//! `<project>/.whycodes/` comes with a cloned repository. The `[mcp_servers]`
+//! and `[lsp.servers]` tables of its `config.toml` name programs to run and
+//! endpoints to connect to; `plugins.toml` and `plugins/*/plugin.json` name
+//! commands the model can call and sign-in endpoints. All of them are left
+//! out until the user trusts the project (`whycodes trust`). The trust is
+//! recorded with the exact definitions: a change to them asks again.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -63,17 +64,56 @@ pub(crate) fn canonical(value: &Value) -> String {
     }
 }
 
-/// The programs of `project_dir`'s config that are not trusted yet. Empty
-/// when it defines none, or the user trusted exactly these.
-pub fn untrusted_programs(project_dir: &Path) -> Vec<String> {
-    match Config::load_project_layer(project_dir) {
-        Some(project) => untrusted_in(&project, project_dir),
-        None => Vec::new(),
+/// The project's plugin files, one `file: definition` line each: its
+/// `plugins.toml` and every `plugins/<dir>/plugin.json` or `manifest.json`.
+/// A script a manifest points at is not part of the line.
+fn plugin_lines(project_dir: &Path) -> Vec<String> {
+    let root = whycodes_core::project_dir(project_dir);
+    let mut lines = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(root.join("plugins.toml")) {
+        let definition = toml::from_str(&text).unwrap_or(Value::String(text));
+        lines.push(format!("plugins.toml: {}", canonical(&definition)));
     }
+    let Ok(entries) = std::fs::read_dir(root.join("plugins")) else {
+        return lines;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.file_name().to_string_lossy().into_owned();
+        for file in ["plugin.json", "manifest.json"] {
+            if let Ok(text) = std::fs::read_to_string(entry.path().join(file)) {
+                let definition = serde_json::from_str(&text).unwrap_or(Value::String(text));
+                lines.push(format!("plugins/{dir}/{file}: {}", canonical(&definition)));
+            }
+        }
+    }
+    lines
 }
 
-fn untrusted_in(project: &Config, project_dir: &Path) -> Vec<String> {
-    let programs = project_programs(project);
+/// Everything the project defines that needs trust: the config's servers and
+/// the plugin files, sorted.
+fn all_programs(project: Option<&Config>, project_dir: &Path) -> Vec<String> {
+    let mut lines = project.map(project_programs).unwrap_or_default();
+    lines.extend(plugin_lines(project_dir));
+    lines.sort();
+    lines
+}
+
+/// The programs of `project_dir` that are not trusted yet. Empty when it
+/// defines none, or the user trusted exactly these.
+pub fn untrusted_programs(project_dir: &Path) -> Vec<String> {
+    untrusted_in(
+        Config::load_project_layer(project_dir).as_ref(),
+        project_dir,
+    )
+}
+
+/// `project_dir` when its plugin files may be loaded, `None` otherwise.
+pub fn trusted_dir(project_dir: Option<&Path>) -> Option<&Path> {
+    project_dir.filter(|dir| untrusted_programs(dir).is_empty())
+}
+
+fn untrusted_in(project: Option<&Config>, project_dir: &Path) -> Vec<String> {
+    let programs = all_programs(project, project_dir);
     if programs.is_empty() || env_trusts() {
         return Vec::new();
     }
@@ -85,7 +125,7 @@ fn untrusted_in(project: &Config, project_dir: &Path) -> Vec<String> {
 
 /// Take the program tables off a project layer the user has not trusted.
 pub(crate) fn drop_untrusted_programs(project: &mut Config, project_dir: &Path) {
-    let untrusted = untrusted_in(project, project_dir);
+    let untrusted = untrusted_in(Some(project), project_dir);
     if untrusted.is_empty() {
         return;
     }
@@ -93,7 +133,7 @@ pub(crate) fn drop_untrusted_programs(project: &mut Config, project_dir: &Path) 
     project.lsp.servers.clear();
     // Built outside the macro: its arguments only run with a subscriber.
     let msg = format!(
-        "Not starting {} program(s) defined by the project config at {}: run `whycodes trust` there to review and allow them.",
+        "Not loading {} server or plugin definition(s) of the project at {}: run `whycodes trust` there to review and allow them.",
         untrusted.len(),
         project_dir.display()
     );
@@ -103,9 +143,10 @@ pub(crate) fn drop_untrusted_programs(project: &mut Config, project_dir: &Path) 
 /// Record the project's current program definitions as trusted and return
 /// them. Empty (and nothing recorded) when the project defines none.
 pub fn trust_project(project_dir: &Path) -> std::io::Result<Vec<String>> {
-    let programs = Config::load_project_layer(project_dir)
-        .map(|project| project_programs(&project))
-        .unwrap_or_default();
+    let programs = all_programs(
+        Config::load_project_layer(project_dir).as_ref(),
+        project_dir,
+    );
     if programs.is_empty() {
         return Ok(programs);
     }

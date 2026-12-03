@@ -468,14 +468,14 @@ fn key_conflict_notice(app: &mut TuiApp, dir: &std::path::Path) {
     }
 }
 
-/// Say in the chat which programs the project config defines that were not
-/// started, and how to allow them.
+/// Say in the chat which servers and plugins the project defines that were
+/// not loaded, and how to allow them.
 fn untrusted_project_notice(app: &mut TuiApp, programs: &[String]) {
     if programs.is_empty() {
         return;
     }
     let mut text = format!(
-        "This project's config defines {} MCP/LSP server(s). They were not started, because the project is not trusted yet:
+        "This project defines {} server or plugin definition(s). They were not loaded, because the project is not trusted yet:
 ",
         programs.len()
     );

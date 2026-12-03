@@ -15,7 +15,7 @@ fn trust_lists_the_programs_and_revoke_forgets_them() {
 
     let notice = untrusted_notice(&proj).expect("notice");
     assert!(
-        notice.starts_with("warning: 1 MCP/LSP server(s)"),
+        notice.starts_with("warning: 1 server or plugin definition(s)"),
         "{notice}"
     );
     assert!(notice.contains("  mcp_servers.git: {"), "{notice}");
