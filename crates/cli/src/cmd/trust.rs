@@ -1,5 +1,5 @@
-//! `whycodes trust`: allow a project's config to start its MCP and LSP
-//! servers.
+//! `whycodes trust`: allow a project to start its MCP and LSP servers and
+//! load its plugins.
 
 use std::path::Path;
 
@@ -27,12 +27,12 @@ pub(crate) fn trust_report(project_dir: &Path, revoke: bool) -> anyhow::Result<S
     let programs = trust::trust_project(project_dir)?;
     if programs.is_empty() {
         return Ok(format!(
-            "{dir} defines no MCP or LSP servers in .whycodes/config.toml; there is nothing to trust.
+            "{dir} defines no MCP or LSP servers and no plugins under .whycodes/; there is nothing to trust.
 "
         ));
     }
     let mut out = format!(
-        "Trusted {dir}. Its config may now start:
+        "Trusted {dir}. It may now load:
 "
     );
     for program in &programs {
@@ -48,15 +48,15 @@ pub(crate) fn trust_report(project_dir: &Path, revoke: bool) -> anyhow::Result<S
     Ok(out)
 }
 
-/// What to tell the user when the project config defines servers that were
-/// left out; `None` when there are none.
+/// What to tell the user when the project defines servers or plugins that
+/// were left out; `None` when there are none.
 pub(crate) fn untrusted_notice(project_dir: &Path) -> Option<String> {
     let programs = trust::untrusted_programs(project_dir);
     if programs.is_empty() {
         return None;
     }
     let mut out = format!(
-        "warning: {} MCP/LSP server(s) defined by the project config were not started (project not trusted):
+        "warning: {} server or plugin definition(s) of this project were not loaded (project not trusted):
 ",
         programs.len()
     );

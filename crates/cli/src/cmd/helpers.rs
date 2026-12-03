@@ -1216,7 +1216,10 @@ pub(crate) fn load_auth_plugins(cli: &Cli) {
     if let Some(global) = whycodes_plugin::global_plugins_dir() {
         dirs.push(global);
     }
-    dirs.push(whycodes_plugin::project_plugins_dir(&resolve_dir(cli)));
+    let project = resolve_dir(cli);
+    if let Some(project) = whycodes_plugin::trusted_project(Some(&project)) {
+        dirs.push(whycodes_plugin::project_plugins_dir(project));
+    }
     let n = whycodes_auth::plugin::load_from_dirs(&dirs);
     if n > 0 {
         tracing::info!(count = n, "loaded auth plugins");

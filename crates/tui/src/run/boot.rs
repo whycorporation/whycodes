@@ -395,7 +395,9 @@ pub(super) fn hydrate_auth_plugins(project_dir: &std::path::Path) -> usize {
     {
         dirs.push(parent.join("plugins"));
     }
-    dirs.push(whycodes_core::project_dir(project_dir).join("plugins"));
+    if let Some(project) = whycodes_config::trust::trusted_dir(Some(project_dir)) {
+        dirs.push(whycodes_core::project_dir(project).join("plugins"));
+    }
     let loaded = whycodes_auth::plugin::load_from_dirs(&dirs);
     if loaded > 0 {
         tracing::debug!(count = loaded, "hydrated auth plugins after first frame");

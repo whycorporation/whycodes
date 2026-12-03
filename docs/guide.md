@@ -1127,10 +1127,11 @@ mode = "primary"
 # delta_loc = 800
 ```
 
-MCP and LSP servers defined in a project's `.whycodes/config.toml` start
-only after you run `whycodes trust` in that project: a cloned repository
-cannot start programs on its own. Servers in your global config always
-load. See [Project trust](config.md).
+MCP and LSP servers defined in a project's `.whycodes/config.toml`, and
+plugins under its `.whycodes/`, load only after you run `whycodes trust` in
+that project: a cloned repository cannot start programs on its own. Servers
+and plugins in your global config always load. See
+[Project trust](config.md).
 
 Remote MCP servers that use OAuth: run `whycodes mcp login <name>`. WhyCodes
 finds the server's authorization server (protected-resource metadata, or
@@ -1935,6 +1936,10 @@ Relative commands resolve against the plugin directory; the child starts
 there. If `command` is omitted, `run` / `run.sh` / `plugin.sh` is used
 when present. A `tools` array exposes several commands (`plugin_<name>_<tool>`
 when there is more than one). `whycodes plugins` lists the merged set.
+
+A project's own plugin files (`.whycodes/plugins.toml`,
+`.whycodes/plugins/`) load only after `whycodes trust` in that project; see
+[Project trust](config.md).
 
 Args become `PLUGIN_ARG_<KEY>` environment variables. `PLUGIN_WORKSPACE` is
 the session cwd. Config `[hooks]` stay the hook path — `hooks` in

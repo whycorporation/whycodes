@@ -173,7 +173,9 @@ pub(crate) fn auth_provider_ids() -> Vec<String> {
         dirs.push(global);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    dirs.push(whycodes_plugin::project_plugins_dir(&cwd));
+    if let Some(project) = whycodes_plugin::trusted_project(Some(&cwd)) {
+        dirs.push(whycodes_plugin::project_plugins_dir(project));
+    }
     let loaded = whycodes_auth::plugin::load_from_dirs(&dirs);
     if loaded > 0 {
         tracing::debug!(count = loaded, "completion: loaded auth plugins");

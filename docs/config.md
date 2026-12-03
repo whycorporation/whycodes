@@ -39,14 +39,17 @@ Environment variables are applied after both files.
 are never read from it (provider endpoints, headers and credentials, hooks,
 a looser `approval_mode`, `notify.telegram_control`), and its
 `[mcp_servers]` and `[lsp.servers]` tables, which name programs to start and
-endpoints to connect to, are left out until you trust the project. The TUI,
-`whycodes serve` and the log name the servers that were left out. Review
-them, then run `whycodes trust` in the project (`whycodes trust --revoke`
-undoes it). The trust is stored in `<data_dir>/trusted-projects.json`
-together with the exact definitions, so a change to them asks again.
-`WHYCODES_TRUST_PROJECT=1` trusts every project config, for CI and
-containers that only run your own repositories. Servers in the global
-config are not affected.
+endpoints to connect to, are left out until you trust the project. The same
+goes for the project's plugins (`.whycodes/plugins.toml` and
+`.whycodes/plugins/*/plugin.json`), which add commands the model can call
+and sign-in providers. The TUI, `whycodes serve`, `whycodes plugins` and the
+log name what was left out. Review it, then run `whycodes trust` in the
+project (`whycodes trust --revoke` undoes it). The trust is stored in
+`<data_dir>/trusted-projects.json` together with the exact definitions and
+manifests, so a change to them asks again; a script that a plugin manifest
+points at is not part of the record. `WHYCODES_TRUST_PROJECT=1` trusts every
+project, for CI and containers that only run your own repositories. Servers
+and plugins in the global config are not affected.
 
 **Printing the resolved path.** `whycodes config path` prints the global
 file; `whycodes debug` (or `whycodes debug --json`) prints the config path,

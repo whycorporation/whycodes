@@ -269,7 +269,9 @@ impl ToolExecutor {
     ///
     /// Order (later same `name` wins): global toml → project toml →
     /// `$CONFIG/plugins/*/plugin.json` → `<project>/.whycodes/plugins/*/plugin.json`.
+    /// The project's files load only once the project is trusted.
     pub fn register_config_plugins(&mut self, project_dir: Option<&std::path::Path>) -> usize {
+        let project_dir = whycodes_plugin::trusted_project(project_dir);
         let mut by_name = std::collections::BTreeMap::new();
 
         let toml = load_plugin_toml(project_dir);

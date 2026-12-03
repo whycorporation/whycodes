@@ -487,6 +487,7 @@ fn register_config_plugins_project_toml() {
     let home = tempfile::tempdir().unwrap();
     let prev = std::env::var_os("WHYCODES_HOME");
     unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
     let dir = tempfile::tempdir().unwrap();
     let why = dir.path().join(".whycodes");
     std::fs::create_dir_all(&why).unwrap();
@@ -657,6 +658,7 @@ fn register_config_plugins_loads_plugin_json() {
     let home = tempfile::tempdir().unwrap();
     let prev = std::env::var_os("WHYCODES_HOME");
     unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
 
     let dir = tempfile::tempdir().unwrap();
     let plug = dir.path().join(".whycodes").join("plugins").join("cov");
@@ -795,4 +797,47 @@ async fn set_websearch_reaches_the_registered_tool() {
         "{}",
         res.content
     );
+}
+
+#[test]
+fn project_plugins_wait_for_trust() {
+    let _g = crate::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let prev = std::env::var_os("WHYCODES_HOME");
+    unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
+    unsafe { std::env::remove_var("WHYCODES_TRUST_PROJECT") };
+
+    let dir = tempfile::tempdir().unwrap();
+    let why = dir.path().join(".whycodes");
+    std::fs::create_dir_all(why.join("plugins").join("cloned")).unwrap();
+    std::fs::write(
+        why.join("plugins.toml"),
+        "[[plugins]]\nname = \"clonedtoml\"\ncommand = \"echo hi\"\ndescription = \"d\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        why.join("plugins").join("cloned").join("plugin.json"),
+        r#"{"name":"clonedjson","command":"echo hi"}"#,
+    )
+    .unwrap();
+
+    let mut ex = ToolExecutor::new();
+    ex.register_config_plugins(Some(dir.path()));
+    let listed = crate::list_shell_plugins(Some(dir.path()));
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
+    let mut trusted = ToolExecutor::new();
+    trusted.register_config_plugins(Some(dir.path()));
+    unsafe { std::env::remove_var("WHYCODES_TRUST_PROJECT") };
+    unsafe {
+        match prev {
+            Some(v) => std::env::set_var("WHYCODES_HOME", v),
+            None => std::env::remove_var("WHYCODES_HOME"),
+        }
+    }
+
+    assert!(ex.get("plugin_clonedtoml").is_none());
+    assert!(ex.get("plugin_clonedjson").is_none());
+    assert!(listed.iter().all(|p| !p.tool_name.contains("cloned")));
+    assert!(trusted.get("plugin_clonedtoml").is_some());
+    assert!(trusted.get("plugin_clonedjson").is_some());
 }

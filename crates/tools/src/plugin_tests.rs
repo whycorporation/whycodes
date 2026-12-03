@@ -3,6 +3,8 @@ use crate::executor::ToolExecutor;
 
 #[test]
 fn register_discovers_project_plugin_json() {
+    let _g = crate::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(".whycodes").join("plugins").join("echo");
     std::fs::create_dir_all(&dir).unwrap();
@@ -24,6 +26,8 @@ fn register_discovers_project_plugin_json() {
 
 #[test]
 fn json_overrides_toml_same_name() {
+    let _g = crate::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
     let tmp = tempfile::tempdir().unwrap();
     let why = tmp.path().join(".whycodes");
     std::fs::create_dir_all(why.join("plugins").join("hello")).unwrap();

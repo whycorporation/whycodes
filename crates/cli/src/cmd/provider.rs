@@ -408,6 +408,10 @@ pub(crate) async fn cmd_plugins(cli: &Cli, cmd: Option<&PluginsCmd>) -> anyhow::
     let _ = cmd; // only List for now
     let project = resolve_dir(cli);
     let listed = whycodes_tools::list_shell_plugins(Some(&project));
+    // An untrusted project's plugins are not in the list: say so.
+    if let Some(notice) = super::trust::untrusted_notice(&project) {
+        eprintln!("{notice}");
+    }
     if listed.is_empty() {
         for line in plugins_empty_lines() {
             println!("{line}");
