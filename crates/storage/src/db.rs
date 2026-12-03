@@ -249,20 +249,24 @@ impl Database {
         Ok(())
     }
 
+    /// Delete a session and everything stored under it in one transaction:
+    /// a statement that fails midway leaves the session whole, not listed
+    /// with its messages already gone.
     pub fn delete_session(&self, id: &str) -> crate::error::Result<()> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "DELETE FROM messages WHERE session_id = ?1",
             rusqlite::params![id],
         )?;
-        delete_branches(&self.conn, id)?;
+        delete_branches(&tx, id)?;
         // Its turns embedded for recall: left behind, a deleted session
         // (and any secret pasted into it) kept coming back in later prompts.
-        self.conn.execute(
+        tx.execute(
             "DELETE FROM session_chunks WHERE session_id = ?1",
             rusqlite::params![id],
         )?;
-        self.conn
-            .execute("DELETE FROM sessions WHERE id = ?1", rusqlite::params![id])?;
+        tx.execute("DELETE FROM sessions WHERE id = ?1", rusqlite::params![id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1173,6 +1177,19 @@ mod tests {
             .map(|r| r.session_id)
             .collect();
         assert_eq!(left, ["s2"]);
+    }
+
+    #[test]
+    fn a_failed_delete_leaves_the_session_whole() {
+        let db = test_db();
+        db.create_session("s1", "Test", "/tmp").unwrap();
+        db.insert_message("m1", "s1", "user", "hi", None, None)
+            .unwrap();
+        // The third of four statements fails.
+        db.conn.execute_batch("DROP TABLE session_chunks;").unwrap();
+        assert!(db.delete_session("s1").is_err());
+        assert!(db.get_session("s1").unwrap().is_some());
+        assert_eq!(db.get_messages("s1").unwrap().len(), 1);
     }
 
     #[test]
