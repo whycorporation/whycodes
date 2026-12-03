@@ -449,6 +449,13 @@ mod tests {
     }
 
     #[test]
+    fn a_project_without_plugin_files_needs_no_trust() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(trusted_project(Some(tmp.path())), Some(tmp.path()));
+        assert!(trusted_project(None).is_none());
+    }
+
+    #[test]
     fn project_plugins_dir_is_under_whycodes() {
         assert_eq!(
             project_plugins_dir(Path::new("/repo")),
