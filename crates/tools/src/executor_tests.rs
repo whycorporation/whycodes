@@ -547,6 +547,7 @@ fn register_config_plugins_invalid_toml_and_empty_json_name() {
     std::fs::write(home.path().join("plugins.toml"), "[[plugins]]\nname = [").unwrap();
     let prev = std::env::var_os("WHYCODES_HOME");
     unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
+    unsafe { std::env::set_var("WHYCODES_TRUST_PROJECT", "1") };
 
     let dir = tempfile::tempdir().unwrap();
     let why = dir.path().join(".whycodes");
