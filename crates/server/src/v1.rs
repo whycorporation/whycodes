@@ -36,6 +36,8 @@ pub async fn health(State(state): State<AppState>) -> Json<Handshake> {
         uptime_secs: state.started_at.elapsed().as_secs(),
         sessions_in_memory: state.list_session_ids().len(),
         storage_ok: AppState::open_db().is_some(),
+        ready: true,
+        mcp_failed: state.mcp_failed.to_vec(),
     })
 }
 
