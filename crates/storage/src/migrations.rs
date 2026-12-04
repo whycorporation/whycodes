@@ -102,7 +102,9 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
     // Not fatal: another process may hold the write lock; the next open
     // tries again.
     if let Err(e) = purge_orphan_session_chunks(conn) {
-        tracing::debug!(error = %e, "orphan recall chunks not purged this time");
+        // Built outside the macro: its arguments only run with a subscriber.
+        let msg = format!("orphan recall chunks not purged this time: {e}");
+        tracing::debug!("{msg}");
     }
 
     Ok(())
