@@ -243,7 +243,7 @@ async fn persist_list_rename_rewind_compact_hit_db() {
     let created = create_session(
         State(state.clone()),
         Json(CreateSessionRequest {
-            project: Some("/tmp/v1".into()),
+            project: Some(state.project_dir.join("v1").display().to_string()),
             persist: Some(true),
         }),
     )
@@ -686,24 +686,46 @@ async fn persist_warns_when_db_path_is_a_directory() {
     )
     .await;
     let id = created.id.clone();
-    let _ = rename(
+    // The change is in memory, but the client is told it was not saved.
+    let renamed = rename(
         State(state.clone()),
         Path(id.clone()),
         Json(RenameRequest { title: "x".into() }),
     )
     .await;
-    let _ = rewind(
+    assert_eq!(renamed.unwrap_err(), StatusCode::INTERNAL_SERVER_ERROR);
+    let rewound = rewind(
         State(state.clone()),
         Path(id.clone()),
         Json(RewindRequest { index: 0 }),
     )
     .await;
-    let _ = compact(
-        State(state),
+    assert_eq!(rewound.unwrap_err(), StatusCode::INTERNAL_SERVER_ERROR);
+    let compacted = compact(
+        State(state.clone()),
         Path(id),
         Json(CompactRequest { max_tokens: None }),
     )
     .await;
+    assert_eq!(compacted.unwrap_err(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    // A memory-only session has nothing to save: the same calls succeed.
+    let created = create_session(
+        State(state.clone()),
+        Json(CreateSessionRequest {
+            project: None,
+            persist: Some(false),
+        }),
+    )
+    .await;
+    let renamed = rename(
+        State(state),
+        Path(created.id.clone()),
+        Json(RenameRequest { title: "y".into() }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed.title, "y");
 }
 
 #[test]

@@ -19,9 +19,14 @@ use whycodes_session::session::Session;
 use crate::AppState;
 use crate::perm::{RUN, RunScope};
 
-pub(crate) fn save_session(session: &Session) -> Result<(), String> {
+/// Write `session` to the database. `Ok(false)` for a memory-only
+/// session: nothing is written, by request.
+pub(crate) fn save_session(session: &Session) -> Result<bool, String> {
+    if session.memory_only {
+        return Ok(false);
+    }
     let db = AppState::open_db().ok_or_else(|| "database unavailable".to_string())?;
-    persist_save(&db, session)
+    persist_save(&db, session).map(|()| true)
 }
 
 fn persist_save(db: &whycodes_storage::db::Database, session: &Session) -> Result<(), String> {
@@ -43,9 +48,9 @@ fn persist_error(e: &dyn std::fmt::Display) -> String {
 }
 
 /// Log a failed save; `true` when the session was written.
-pub(crate) fn warn_persist(context: &str, result: Result<(), String>) -> bool {
+pub(crate) fn warn_persist(context: &str, result: Result<bool, String>) -> bool {
     match result {
-        Ok(()) => true,
+        Ok(written) => written,
         Err(e) => {
             tracing::warn!(error = %e, "{context}");
             false
@@ -244,14 +249,18 @@ pub async fn list_sessions(State(state): State<AppState>) -> Json<serde_json::Va
         push_live_api_session(&mut sessions, state.get_session(id)).await;
     }
 
-    // Merge SQLite rows not already live (same DB as TUI).
-    push_db_api_sessions(
-        &mut sessions,
-        &ids,
-        AppState::open_db().and_then(|db| db.list_sessions().ok()),
-    );
+    // Merge this project's SQLite rows not already live (same DB as TUI).
+    push_db_api_sessions(&mut sessions, &ids, project_rows(&state));
 
     Json(serde_json::json!({ "sessions": sessions }))
+}
+
+/// The saved sessions of the daemon's project; `None` when the database
+/// cannot be read. The database also holds every other project's sessions.
+pub(crate) fn project_rows(state: &AppState) -> Option<Vec<whycodes_storage::models::SessionRow>> {
+    let mut rows = AppState::open_db().and_then(|db| db.list_sessions().ok())?;
+    rows.retain(|row| state.serves_project(std::path::Path::new(&row.project_path)));
+    Some(rows)
 }
 
 async fn push_live_api_session(
@@ -297,7 +306,8 @@ fn push_db_api_sessions(
 #[derive(Deserialize)]
 pub struct CreateSessionRequest {
     pub project: Option<String>,
-    /// When true (default), persist to SQLite immediately.
+    /// `false` keeps the session in the daemon's memory only, for its
+    /// whole life. Default true: saved to SQLite now and after every turn.
     pub persist: Option<bool>,
 }
 
@@ -311,15 +321,15 @@ pub async fn create_session(
         .unwrap_or_else(|| state.project_dir.clone());
     let (provider, model) = default_provider_model(&state.config);
     let prompt = system_prompt_for(&state.agent, &project, &provider, &model);
-    let session = Session::new(project, prompt);
+    let mut session = Session::new(project, prompt);
+    session.memory_only = !req.persist.unwrap_or(true);
     let id = session.id.clone();
     let title = session.title.clone();
     // What was written, not what was asked for.
-    let persisted = req.persist.unwrap_or(true)
-        && warn_persist(
-            "serve: failed to persist new session",
-            save_session(&session),
-        );
+    let persisted = warn_persist(
+        "serve: failed to persist new session",
+        save_session(&session),
+    );
     state.insert_session(session);
     Json(serde_json::json!({
         "session_id": id,
@@ -372,6 +382,10 @@ pub(crate) async fn load_or_get_session(
     }
     let db = AppState::open_db()?;
     let session = Session::load_from_db(&db, id).ok().flatten()?;
+    // Another project's session is not this daemon's to serve.
+    if !state.serves_project(&session.project_path) {
+        return None;
+    }
     Some(state.adopt_session(session))
 }
 

@@ -102,6 +102,13 @@ impl AppState {
         before - map.len()
     }
 
+    /// Whether `path` is this daemon's project or a directory inside it.
+    /// The daemon serves one project: its token lives in that project's
+    /// `serve.lock`, so it must not hand out the sessions of another one.
+    pub fn serves_project(&self, path: &std::path::Path) -> bool {
+        real_path(path).starts_with(real_path(&self.project_dir))
+    }
+
     pub fn list_session_ids(&self) -> Vec<String> {
         self.sessions
             .lock()
@@ -143,7 +150,20 @@ impl AppState {
     }
 }
 
+/// `path` with links resolved. The part that does not exist (a deleted
+/// project, a folder not created yet) is kept as given under its nearest
+/// existing ancestor, so it still compares against a resolved root.
+fn real_path(path: &std::path::Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(ancestor) {
+            return real.join(path.strip_prefix(ancestor).unwrap_or(path));
+        }
+    }
+    path.to_path_buf()
+}
+
 /// Idle long enough, held by nobody else, non-empty, and saved just now.
+/// A memory-only session is never saved, so it stays.
 fn evictable(handle: &SessionHandle, idle: std::time::Duration) -> bool {
     let Ok(session) = handle.try_lock() else {
         return false;
@@ -152,7 +172,7 @@ fn evictable(handle: &SessionHandle, idle: std::time::Duration) -> bool {
     Arc::strong_count(handle) == 1
         && !session.messages.is_empty()
         && quiet.to_std().is_ok_and(|q| q >= idle)
-        && routes::save_session(&session).is_ok()
+        && routes::save_session(&session) == Ok(true)
 }
 
 /// How often the daemon looks for idle sessions to drop from memory.
