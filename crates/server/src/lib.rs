@@ -39,8 +39,12 @@ pub struct AppState {
     pub project_dir: PathBuf,
     /// In-process session map (warm across requests).
     pub sessions: Arc<std::sync::Mutex<HashMap<String, SessionHandle>>>,
-    /// Max agent steps per chat request (`None` = unlimited, as in the TUI).
+    /// Max agent steps per run (`None` = unlimited). A request may ask for
+    /// fewer. `serve` sets it from [`max_turns_from`].
     pub max_turns: Option<usize>,
+    /// One permit per run in flight ([`MAX_CONCURRENT_RUNS`]); a request
+    /// that finds none is refused instead of queued.
+    pub run_slots: Arc<tokio::sync::Semaphore>,
     /// True when MCP / plugins were loaded at startup.
     pub mcp_warm: bool,
     /// True when a workspace file index was started.
@@ -193,6 +197,31 @@ pub fn spawn_session_eviction(
         }
     })
 }
+
+/// Steps one run may take unless [`MAX_TURNS_ENV`] says otherwise. A run
+/// that needs more is almost always a loop, and each step is a paid request.
+pub const DEFAULT_MAX_TURNS: usize = 200;
+
+/// Env var for the daemon's step ceiling per run; `0` removes it.
+pub const MAX_TURNS_ENV: &str = "WHYCODES_SERVE_MAX_TURNS";
+
+/// The ceiling `serve` starts with: [`MAX_TURNS_ENV`] when it is a number
+/// (`0` = unlimited), else [`DEFAULT_MAX_TURNS`].
+pub fn max_turns_from(env: Option<String>) -> Option<usize> {
+    match env.and_then(|v| v.trim().parse::<usize>().ok()) {
+        Some(0) => None,
+        Some(n) => Some(n),
+        None => Some(DEFAULT_MAX_TURNS),
+    }
+}
+
+/// Runs the daemon works on at once, queued ones included. Each holds a
+/// session, an event queue and usually a provider stream.
+pub const MAX_CONCURRENT_RUNS: usize = 16;
+
+/// Events one run may have waiting for its client. Past this the client is
+/// not reading, and the run is cancelled rather than buffered without end.
+pub const EVENT_QUEUE_CAP: usize = 4096;
 
 /// Env var that fixes the daemon's bearer token (scripts, SDK launches);
 /// unset, `serve` makes a random one.

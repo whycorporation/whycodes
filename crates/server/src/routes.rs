@@ -68,6 +68,45 @@ pub(crate) fn run_turn_limit(requested: Option<usize>, ceiling: Option<usize>) -
     limit.map(|n| n.max(1))
 }
 
+/// The client's side of a run's events, holding at most `cap` of them.
+///
+/// The agent sends without waiting, so a client that stops reading would
+/// let the queue grow for as long as the run lasts. When `cap` events are
+/// waiting, the run is cancelled; what it still sends is delivered in order
+/// as the client catches up, so the stream ends normally.
+pub(crate) fn bounded_events(
+    mut events: tokio::sync::mpsc::UnboundedReceiver<TurnEvent>,
+    cap: usize,
+    cancel: whycodes_agent::events::CancelFlag,
+) -> tokio::sync::mpsc::Receiver<TurnEvent> {
+    let (tx, out) = tokio::sync::mpsc::channel(cap);
+    tokio::spawn(async move {
+        while let Some(event) = events.recv().await {
+            let event = match tx.try_send(event) {
+                Ok(()) => continue,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(event)) => event,
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+            };
+            tracing::warn!("serve: client is not reading its events; cancelling the run");
+            whycodes_agent::events::request_cancel(&cancel);
+            if tx.send(event).await.is_err() {
+                return;
+            }
+        }
+    });
+    out
+}
+
+/// A slot for one more run, or 429 when [`crate::MAX_CONCURRENT_RUNS`] are
+/// already in flight.
+pub(crate) fn take_run_slot(
+    state: &AppState,
+) -> Result<tokio::sync::OwnedSemaphorePermit, StatusCode> {
+    Arc::clone(&state.run_slots)
+        .try_acquire_owned()
+        .map_err(|_full| StatusCode::TOO_MANY_REQUESTS)
+}
+
 fn read_share_or(path: &std::path::Path, fallback: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|_| fallback.to_string())
 }
@@ -445,9 +484,13 @@ pub async fn chat(
     }
 
     let max_turns = run_turn_limit(req.max_turns, state.max_turns);
+    let slot = take_run_slot(&state)?;
     let agent = Arc::clone(&state.agent);
     let warm_minutes = state.config.session.cache_warm_minutes;
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();
+    // Only a client that stops reading sets this.
+    let cancel = whycodes_agent::events::new_cancel_flag();
+    let mut rx = bounded_events(rx, crate::EVENT_QUEUE_CAP, Arc::clone(&cancel));
     let steer_id = session_id.clone();
     let scope = RunScope {
         session_id: session_id.clone(),
@@ -457,6 +500,7 @@ pub async fn chat(
 
     // Run the agent turn on a task so the SSE stream can forward events.
     let chat_task = tokio::spawn(async move {
+        let _slot = slot;
         let result = RUN
             .scope(scope, async {
                 let mut session = handle.lock().await;
@@ -470,7 +514,7 @@ pub async fn chat(
                             api_key: &api_key,
                             max_turns,
                             events: Some(tx.clone()),
-                            cancel: None,
+                            cancel: Some(cancel),
                         },
                     )
                     .await

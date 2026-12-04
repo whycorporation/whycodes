@@ -95,6 +95,7 @@ pub(crate) fn test_state_with_registry(
         project_dir: std::env::temp_dir(),
         sessions: Arc::new(std::sync::Mutex::new(HashMap::new())),
         max_turns: Some(5),
+        run_slots: Arc::new(tokio::sync::Semaphore::new(crate::MAX_CONCURRENT_RUNS)),
         mcp_warm: false,
         index_warm: false,
         started_at: std::time::Instant::now(),

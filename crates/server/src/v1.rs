@@ -207,10 +207,12 @@ pub async fn run(
 
     let max_turns = crate::routes::run_turn_limit(req.max_turns, state.max_turns);
     let auto_approve = req.auto_approve.unwrap_or(false);
+    let slot = crate::routes::take_run_slot(&state)?;
     let agent = Arc::clone(&state.agent);
     let warm_minutes = state.config.session.cache_warm_minutes;
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();
     let cancel = new_cancel_flag();
+    let mut rx = crate::routes::bounded_events(rx, crate::EVENT_QUEUE_CAP, Arc::clone(&cancel));
     // A run owns the session's cancel flag and event sink only while it holds
     // the session. Registered before that, a second run for the same session
     // replaced the first one's: `cancel` stopped the queued run instead of
@@ -231,6 +233,7 @@ pub async fn run(
     };
 
     let run_task = tokio::spawn(async move {
+        let _slot = slot;
         let result = RUN
             .scope(scope, async {
                 let mut session = match held {
