@@ -344,7 +344,7 @@ fn emit_status_ignores_a_closed_channel() {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     drop(rx);
     emit_status(&tx, "gone");
-    warn_persist("ok", Ok(()));
+    warn_persist("ok", Ok(true));
     warn_persist("failed", Err("no db".into()));
     assert_eq!(persist_error(&"disk"), "disk");
     assert_eq!(persist_result(Ok(())), Ok(()));
@@ -632,7 +632,7 @@ async fn sessions_persist_merge_and_reload_from_db() {
     let created = create_session(
         State(state.clone()),
         Json(CreateSessionRequest {
-            project: Some("/tmp/proj".into()),
+            project: Some(state.project_dir.join("proj").display().to_string()),
             persist: Some(true),
         }),
     )
@@ -890,4 +890,179 @@ async fn a_new_session_reports_whether_it_was_really_written() {
     unsafe { std::env::set_var("WHYCODES_HOME", home.path()) };
     assert_eq!(created["persisted"], false);
     assert!(created["session_id"].is_string());
+}
+
+#[tokio::test]
+async fn another_projects_sessions_are_not_listed_or_loaded() {
+    let _home = crate::http_tests::IsolatedHome::new();
+    let ours = tempfile::tempdir().unwrap();
+    let theirs = tempfile::tempdir().unwrap();
+    let mut state = crate::http_tests::test_state();
+    state.project_dir = ours.path().to_path_buf();
+    assert!(state.serves_project(ours.path()));
+    assert!(state.serves_project(&ours.path().join("sub/dir")));
+    assert!(!state.serves_project(theirs.path()));
+    assert!(!state.serves_project(std::path::Path::new("no-such-relative-dir")));
+
+    let inside = Session::new(ours.path().join("sub"), "sys".into());
+    let outside = Session::new(theirs.path().to_path_buf(), "sys".into());
+    assert_eq!(save_session(&inside), Ok(true));
+    assert_eq!(save_session(&outside), Ok(true));
+
+    let listed = list_sessions(State(state.clone())).await;
+    let ids: Vec<&str> = listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["id"].as_str())
+        .collect();
+    assert_eq!(ids, [inside.id.as_str()]);
+    assert!(load_or_get_session(&state, &inside.id).await.is_some());
+    assert!(load_or_get_session(&state, &outside.id).await.is_none());
+    let missing = get_session(State(state), Path(outside.id.clone())).await;
+    assert_eq!(missing.unwrap_err(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_memory_only_session_is_never_written() {
+    let _home = crate::http_tests::IsolatedHome::new();
+    let state = crate::http_tests::test_state();
+    let created = create_session(
+        State(state.clone()),
+        Json(CreateSessionRequest {
+            project: None,
+            persist: Some(false),
+        }),
+    )
+    .await;
+    assert_eq!(created["persisted"], false);
+    let id = created["session_id"].as_str().unwrap().to_string();
+
+    let handle = state.get_session(&id).expect("live");
+    {
+        let mut session = handle.lock().await;
+        assert!(session.memory_only);
+        session.add_user_message("kept out of the database");
+        // What every later save of this session does.
+        assert_eq!(save_session(&session), Ok(false));
+        session.updated_at = chrono::Utc::now() - chrono::Duration::hours(1);
+    }
+    drop(handle);
+    // Not saved, so idle eviction leaves it where it is.
+    assert_eq!(state.evict_idle_sessions(std::time::Duration::ZERO), 0);
+    assert!(state.get_session(&id).is_some());
+
+    // A daemon that never held it finds nothing on disk.
+    let cold = crate::http_tests::test_state();
+    assert!(load_or_get_session(&cold, &id).await.is_none());
+}
+
+#[test]
+fn the_daemon_turn_ceiling_comes_from_the_environment_or_the_default() {
+    assert_eq!(crate::max_turns_from(None), Some(crate::DEFAULT_MAX_TURNS));
+    assert_eq!(crate::max_turns_from(Some(" 12 ".into())), Some(12));
+    assert_eq!(crate::max_turns_from(Some("0".into())), None);
+    assert_eq!(
+        crate::max_turns_from(Some("many".into())),
+        Some(crate::DEFAULT_MAX_TURNS)
+    );
+}
+
+#[tokio::test]
+async fn a_client_that_stops_reading_gets_its_run_cancelled() {
+    let cancel = whycodes_agent::events::new_cancel_flag();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut out = bounded_events(rx, 2, std::sync::Arc::clone(&cancel));
+    for n in 0..5 {
+        emit_status(&tx, &format!("e{n}"));
+    }
+    // Two fit; the third finds the queue full and stops the run.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cancelled");
+    // Nothing is dropped: the client still gets every event, in order.
+    drop(tx);
+    let mut seen = Vec::new();
+    while let Some(TurnEvent::Status(s)) = out.recv().await {
+        seen.push(s);
+    }
+    assert_eq!(seen, ["e0", "e1", "e2", "e3", "e4"]);
+
+    // A reader that keeps up never trips it.
+    let cancel = whycodes_agent::events::new_cancel_flag();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut out = bounded_events(rx, 2, std::sync::Arc::clone(&cancel));
+    for n in 0..5 {
+        emit_status(&tx, &format!("e{n}"));
+        assert!(out.recv().await.is_some());
+    }
+    assert!(!cancel.load(std::sync::atomic::Ordering::Relaxed));
+
+    // A client that is gone ends the forwarding, full queue or not.
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let out = bounded_events(rx, 1, whycodes_agent::events::new_cancel_flag());
+    emit_status(&tx, "a");
+    emit_status(&tx, "b");
+    tokio::task::yield_now().await;
+    drop(out);
+    emit_status(&tx, "c");
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    drop(bounded_events(
+        rx,
+        1,
+        whycodes_agent::events::new_cancel_flag(),
+    ));
+    emit_status(&tx, "late");
+    tokio::time::timeout(Duration::from_secs(5), tx.closed())
+        .await
+        .expect("forwarder ended");
+}
+
+#[tokio::test]
+async fn a_run_is_refused_when_every_slot_is_taken() {
+    let _home = crate::http_tests::IsolatedHome::new();
+    let mut state = crate::http_tests::test_state();
+    state.run_slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let held = take_run_slot(&state).expect("first slot");
+    assert_eq!(
+        take_run_slot(&state).unwrap_err(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    let session = Session::new(state.project_dir.clone(), "sys".into());
+    let id = session.id.clone();
+    state.insert_session(session);
+    let refused = chat(
+        State(state.clone()),
+        Path(id.clone()),
+        Json(ChatRequest {
+            message: "hello".into(),
+            provider: Some("ollama".into()),
+            model: Some("tiny".into()),
+            api_key: Some("k".into()),
+            max_turns: Some(1),
+        }),
+    )
+    .await;
+    assert_eq!(refused.unwrap_err(), StatusCode::TOO_MANY_REQUESTS);
+    let refused = crate::v1::run(
+        State(state.clone()),
+        Path(id),
+        Json(whycodes_protocol::sdk::RunRequest {
+            message: "hello".into(),
+            provider: Some("ollama".into()),
+            model: Some("tiny".into()),
+            max_turns: Some(1),
+            auto_approve: None,
+        }),
+    )
+    .await;
+    assert_eq!(refused.unwrap_err(), StatusCode::TOO_MANY_REQUESTS);
+
+    drop(held);
+    assert!(take_run_slot(&state).is_ok());
 }

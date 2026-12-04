@@ -95,7 +95,9 @@ pub(crate) fn test_state_with_registry(
         project_dir: std::env::temp_dir(),
         sessions: Arc::new(std::sync::Mutex::new(HashMap::new())),
         max_turns: Some(5),
+        run_slots: Arc::new(tokio::sync::Semaphore::new(crate::MAX_CONCURRENT_RUNS)),
         mcp_warm: false,
+        mcp_failed: Arc::from(Vec::new()),
         index_warm: false,
         started_at: std::time::Instant::now(),
         cancel_flags: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -1072,4 +1074,92 @@ fn auth_token_comes_from_the_env_or_is_random() {
     assert_eq!(made.len(), 64);
     assert!(made.bytes().all(|b| b.is_ascii_hexdigit()), "{made}");
     assert_ne!(crate::auth_token_from(None), made);
+}
+
+#[tokio::test]
+async fn a_starting_daemon_answers_health_and_holds_the_rest() {
+    use tower::ServiceExt;
+    let _home = IsolatedHome::new();
+    let (ready_tx, ready) = tokio::sync::watch::channel(None);
+    let boot = crate::Boot {
+        ready,
+        auth_token: TEST_TOKEN.into(),
+        project_dir: std::env::temp_dir(),
+        started_at: std::time::Instant::now(),
+    };
+    let app = crate::create_boot_router(boot);
+    let get = |path: &str, token: &str| {
+        axum::http::Request::builder()
+            .uri(path)
+            .header("authorization", format!("Bearer {token}"))
+            .body(axum::body::Body::empty())
+            .unwrap()
+    };
+    let json = |res: axum::response::Response| async move {
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+    };
+
+    // Health answers before the daemon is ready, and says so.
+    let res = app
+        .clone()
+        .oneshot(get("/v1/health", TEST_TOKEN))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = json(res).await;
+    assert_eq!(body["healthy"], true);
+    assert_eq!(body["ready"], false);
+    let res = app
+        .clone()
+        .oneshot(get("/api/health", TEST_TOKEN))
+        .await
+        .unwrap();
+    assert_eq!(json(res).await["status"], "starting");
+    let res = app
+        .clone()
+        .oneshot(get("/v1/health", "wrong"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Anything else waits for the full router, then gets its answer.
+    let waiting = tokio::spawn(app.clone().oneshot(get("/v1/sessions", TEST_TOKEN)));
+    tokio::task::yield_now().await;
+    assert!(!waiting.is_finished());
+    let mut state = test_state();
+    state.mcp_failed = Arc::from(vec!["git".to_string()]);
+    ready_tx.send(Some(crate::create_router(state))).unwrap();
+    let res = waiting.await.unwrap().unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Ready: health comes from the full router, with the failed servers.
+    let res = app
+        .clone()
+        .oneshot(get("/v1/health", TEST_TOKEN))
+        .await
+        .unwrap();
+    let body = json(res).await;
+    assert_eq!(body["ready"], true);
+    assert_eq!(body["mcp_failed"][0], "git");
+    let res = app
+        .clone()
+        .oneshot(get("/api/health", TEST_TOKEN))
+        .await
+        .unwrap();
+    assert_eq!(json(res).await["warm"]["mcp_failed"][0], "git");
+
+    // A daemon that gave up before it was ready refuses what waited.
+    let (gone_tx, ready) = tokio::sync::watch::channel(None);
+    let app = crate::create_boot_router(crate::Boot {
+        ready,
+        auth_token: TEST_TOKEN.into(),
+        project_dir: std::env::temp_dir(),
+        started_at: std::time::Instant::now(),
+    });
+    drop(gone_tx);
+    let res = app.oneshot(get("/v1/sessions", TEST_TOKEN)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
 }

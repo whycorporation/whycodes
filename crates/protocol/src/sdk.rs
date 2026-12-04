@@ -26,6 +26,15 @@ pub struct Handshake {
     /// A daemon older than this field omits it.
     #[serde(default = "storage_ok_default")]
     pub storage_ok: bool,
+    /// False while the daemon is still starting (connecting its MCP
+    /// servers). Health answers at once; every other request waits until
+    /// the daemon is ready. A daemon older than this field omits it.
+    #[serde(default = "storage_ok_default")]
+    pub ready: bool,
+    /// MCP servers from the config that did not connect: the daemon runs
+    /// without their tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_failed: Vec<String>,
 }
 
 fn storage_ok_default() -> bool {
@@ -161,8 +170,9 @@ pub enum SdkEvent {
 pub struct CreateSessionRequest {
     #[serde(default)]
     pub project: Option<String>,
-    /// `false` skips the save at creation. It does not keep the session out
-    /// of the database: the first run saves it.
+    /// `false` keeps the session in the daemon's memory only, for its
+    /// whole life: it is never saved, its turns stay out of the recall
+    /// index, and it is gone when the daemon stops.
     #[serde(default)]
     pub persist: Option<bool>,
 }
@@ -498,16 +508,23 @@ mod tests {
             uptime_secs: 1,
             sessions_in_memory: 0,
             storage_ok: false,
+            ready: false,
+            mcp_failed: vec!["git".into()],
         };
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["protocol"], 1);
         assert_eq!(v["storage_ok"], false);
+        assert_eq!(v["ready"], false);
+        assert_eq!(v["mcp_failed"][0], "git");
         // A daemon from before the field is taken to have working storage.
         let old: Handshake = serde_json::from_str(
             r#"{"protocol":1,"version":"0.1.0","healthy":true,"project":"/tmp"}"#,
         )
         .unwrap();
         assert!(old.storage_ok);
+        assert!(old.ready);
+        assert!(old.mcp_failed.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("mcp_failed"));
 
         // `partial` is only on the wire when it is set.
         let full = SessionList::default();

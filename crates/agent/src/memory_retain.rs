@@ -103,7 +103,8 @@ pub fn spawn_post_turn_retain(
     api_key: &str,
     events: Option<EventSink>,
 ) {
-    if !settings.enabled {
+    // A memory-only session leaves nothing on disk, its turns included.
+    if !settings.enabled || session.memory_only {
         return;
     }
     if !settings.auto_retain && !settings.session_inject {

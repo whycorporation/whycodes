@@ -276,7 +276,7 @@ win over patterns; patterns are `*` or `prefix*` (for example `mymcp_*`).
 | `sandbox_fallback` | `"allow"` | `WHYCODES_SANDBOX_FALLBACK` | When the requested sandbox cannot be applied (no `bwrap` on Linux, or Windows): `allow` warns and runs on the host, `deny` fails the tool call. |
 | `network_allowlist` | `[]` | `WHYCODES_NETWORK_ALLOWLIST` (comma/space separated) | Host patterns allowed for HTTP tools (`webfetch`, `websearch`, GitHub API). Empty means unrestricted; `example.com` matches the apex and subdomains, `*.example.com` subdomains only, `*` any host. `webfetch` checks every redirect hop against both lists (at most 10 hops) and reads at most 5 MB of a response. |
 | `redact_secrets` | `true` | `WHYCODES_REDACT_SECRETS` | Replace credential-looking values with placeholders in every provider request and restore them inside tool arguments before execution ([guide](guide.md#secret-redaction)). An explicit `false` in any layer wins. |
-| `network_denylist` | `[]` | `WHYCODES_NETWORK_DENYLIST` (comma/space separated) | Host patterns always blocked for HTTP tools; wins over the allowlist. |
+| `network_denylist` | `[]` | `WHYCODES_NETWORK_DENYLIST` (comma/space separated) | Host patterns always blocked for HTTP tools; wins over the allowlist. An entry may be an IP address, or `private` for every loopback, private, link-local and unspecified address (`127.0.0.1`, `10.x`, `192.168.x`, `169.254.169.254`, `::1`, `fd00::/8`, …). `webfetch` also checks the addresses a host name resolves to against this list, at every redirect hop, so a public name that points at a denied address is not fetched. |
 
 ## `[tools]`, `[tools.question]`, `[tools.bash]`, `[tools.format]`, `[tools.custom_tools.<name>]`
 

@@ -309,3 +309,40 @@ async fn a_body_is_cut_at_the_byte_limit() {
     let body = read_fetch_body(response, 100).await.unwrap();
     assert_eq!(body.len(), 100);
 }
+
+#[tokio::test]
+async fn a_name_that_resolves_to_a_denied_address_is_not_fetched() {
+    let private = NetworkPolicy {
+        allowlist: vec![],
+        denylist: vec!["private".into()],
+    };
+    // `localhost` is not on the denylist by name; its address is.
+    let blocked = check_resolved(&private, "http://localhost:9/x")
+        .await
+        .unwrap_err();
+    assert!(blocked.contains("`localhost`: it resolves to"), "{blocked}");
+
+    // The tool reports it instead of connecting.
+    let mut ctx = ToolContext::unsandboxed("/tmp");
+    ctx.network = private.clone();
+    let out = WebFetchTool::new()
+        .execute(json!({"url": "http://localhost:9/x"}), &ctx)
+        .await;
+    assert!(out.is_error);
+    assert!(out.content.contains("resolves to"), "{}", out.content);
+
+    // A name that does not resolve fails here, not later in the request.
+    let unresolved = check_resolved(&private, "http://no-such-host.invalid/")
+        .await
+        .unwrap_err();
+    assert!(unresolved.contains("could not resolve"), "{unresolved}");
+
+    // A denied name that is not this host, and no denylist at all: no block.
+    let other = NetworkPolicy {
+        allowlist: vec![],
+        denylist: vec!["203.0.113.7".into()],
+    };
+    assert!(check_resolved(&other, "http://localhost:9/x").await.is_ok());
+    let open = NetworkPolicy::unrestricted();
+    assert!(check_resolved(&open, "http://localhost:9/x").await.is_ok());
+}

@@ -151,68 +151,8 @@ pub(crate) async fn cmd_serve(port: u16, no_takeover: bool) -> anyhow::Result<()
             top_p: None,
         });
 
-    // Permissions: `/v1` can prompt the SDK client; `/api` chat wraps
-    // auto-approve so TUI `connect` stays unattended.
-    let perm = whycodes_server::perm::PermHub::new();
-    let file_index = whycodes_index::WorkspaceIndex::start(vec![project_dir.clone()]);
-    let mut question_prompter =
-        whycodes_server::perm::ServeQuestionPrompter::new(Arc::clone(&perm));
-    question_prompter.timeout = if config.tools.question.timeout_enabled {
-        Some(Duration::from_secs(
-            config.tools.question.timeout_secs.max(1),
-        ))
-    } else {
-        None
-    };
-    question_prompter.notify = Some(whycodes_agent::notify::handle_from_config(&config.notify));
-    let mut agent = Agent::new(agent_info)
-        .with_config(&config)
-        .with_permission_prompter(Arc::new(whycodes_server::perm::ServePrompter {
-            hub: Arc::clone(&perm),
-        }) as Arc<dyn PermissionPrompter>)
-        .with_question_prompter(Arc::new(question_prompter) as Arc<dyn QuestionPrompter>)
-        .with_file_index(file_index)
-        .with_plugins(Some(&project_dir));
-    // The daemon answers nothing until the servers are connected or timed
-    // out: say what it waits for, and which servers it starts without.
-    if let Some(line) = mcp_wait_line(config.mcp_servers.len()) {
-        eprintln!("{line}");
-    }
-    let loaded = agent.begin_mcp_load(&config).await;
-    for line in mcp_failure_lines(loaded.failures()) {
-        eprintln!("{line}");
-    }
-    agent.finish_mcp_load(loaded);
-    let (provider, model) = whycodes_server::routes::default_provider_model(&config);
-    agent.set_route(&provider, &model);
-
     let auth_token =
         whycodes_server::auth_token_from(std::env::var(whycodes_server::AUTH_TOKEN_ENV).ok());
-    let state = whycodes_server::AppState {
-        agent: Arc::new(agent),
-        config: Arc::new(config),
-        project_dir: project_dir.clone(),
-        sessions: Arc::new(std::sync::Mutex::new(HashMap::new())),
-        max_turns: None,
-        mcp_warm: true,
-        index_warm: true,
-        started_at: std::time::Instant::now(),
-        cancel_flags: Arc::new(std::sync::Mutex::new(HashMap::new())),
-        perm,
-        session_route: Arc::new(std::sync::Mutex::new(HashMap::new())),
-        auth_token: auth_token.as_str().into(),
-    };
-
-    let _eviction = whycodes_server::spawn_session_eviction(
-        state.clone(),
-        whycodes_server::SESSION_EVICT_EVERY,
-        whycodes_server::SESSION_IDLE_EVICT,
-    );
-    let router = whycodes_server::create_router(state);
-    let _retention = whycodes_server::heap::spawn_retention_watchdog(
-        whycodes_server::heap::RETENTION_CHECK_EVERY,
-        whycodes_server::heap::RETENTION_TRIM_BYTES,
-    );
     // Loopback only — this is a local warm daemon, not a public API.
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     for line in serve_endpoint_lines(port, &addr.to_string()) {
@@ -235,7 +175,94 @@ pub(crate) async fn cmd_serve(port: u16, no_takeover: bool) -> anyhow::Result<()
     if let Err(err) = super::lockfile::commit_lock(&lock_guard, port, &auth_token) {
         tracing::debug!(error = %err, "serve lock write after bind failed");
     }
-    axum::serve(listener, router).await?;
+    // Listen now, before the MCP servers are connected: a stuck one must not
+    // keep the port closed. Health answers at once; the rest waits below.
+    let started_at = std::time::Instant::now();
+    let (ready_tx, ready) = tokio::sync::watch::channel(None);
+    let boot = whycodes_server::create_boot_router(whycodes_server::Boot {
+        ready,
+        auth_token: auth_token.as_str().into(),
+        project_dir: project_dir.clone(),
+        started_at,
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, boot).await });
+
+    // Permissions: `/v1` can prompt the SDK client; `/api` chat wraps
+    // auto-approve so TUI `connect` stays unattended.
+    let perm = whycodes_server::perm::PermHub::new();
+    let file_index = whycodes_index::WorkspaceIndex::start(vec![project_dir.clone()]);
+    let mut question_prompter =
+        whycodes_server::perm::ServeQuestionPrompter::new(Arc::clone(&perm));
+    question_prompter.timeout = if config.tools.question.timeout_enabled {
+        Some(Duration::from_secs(
+            config.tools.question.timeout_secs.max(1),
+        ))
+    } else {
+        None
+    };
+    question_prompter.notify = Some(whycodes_agent::notify::handle_from_config(&config.notify));
+    let mut agent = Agent::new(agent_info)
+        .with_config(&config)
+        .with_permission_prompter(Arc::new(whycodes_server::perm::ServePrompter {
+            hub: Arc::clone(&perm),
+        }) as Arc<dyn PermissionPrompter>)
+        .with_question_prompter(Arc::new(question_prompter) as Arc<dyn QuestionPrompter>)
+        .with_file_index(file_index)
+        .with_plugins(Some(&project_dir));
+    // Only health answers until the servers are connected or timed out:
+    // say what the daemon waits for, and which servers it starts without.
+    if let Some(line) = mcp_wait_line(config.mcp_servers.len()) {
+        eprintln!("{line}");
+    }
+    let loaded = agent.begin_mcp_load(&config).await;
+    for line in mcp_failure_lines(loaded.failures()) {
+        eprintln!("{line}");
+    }
+    let mcp_failed: Arc<[String]> = loaded
+        .failures()
+        .iter()
+        .map(|failure| failure.server.clone())
+        .collect();
+    agent.finish_mcp_load(loaded);
+    let (provider, model) = whycodes_server::routes::default_provider_model(&config);
+    agent.set_route(&provider, &model);
+
+    let state = whycodes_server::AppState {
+        agent: Arc::new(agent),
+        config: Arc::new(config),
+        project_dir: project_dir.clone(),
+        sessions: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        max_turns: whycodes_server::max_turns_from(
+            std::env::var(whycodes_server::MAX_TURNS_ENV).ok(),
+        ),
+        run_slots: Arc::new(tokio::sync::Semaphore::new(
+            whycodes_server::MAX_CONCURRENT_RUNS,
+        )),
+        mcp_warm: true,
+        mcp_failed,
+        index_warm: true,
+        started_at,
+        cancel_flags: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        perm,
+        session_route: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        auth_token: auth_token.as_str().into(),
+    };
+
+    let _eviction = whycodes_server::spawn_session_eviction(
+        state.clone(),
+        whycodes_server::SESSION_EVICT_EVERY,
+        whycodes_server::SESSION_IDLE_EVICT,
+    );
+    let router = whycodes_server::create_router(state);
+    let _retention = whycodes_server::heap::spawn_retention_watchdog(
+        whycodes_server::heap::RETENTION_CHECK_EVERY,
+        whycodes_server::heap::RETENTION_TRIM_BYTES,
+    );
+    // Ready: requests that waited, and every later one, go to the full router.
+    if let Err(e) = ready_tx.send(Some(router)) {
+        tracing::debug!(error = %e, "serve: listener ended before the daemon was ready");
+    }
+    server.await??;
     drop(lock_guard);
     Ok(())
 }
@@ -334,7 +361,7 @@ pub(crate) fn serve_start_line(port: u16) -> String {
 pub(crate) fn mcp_wait_line(servers: usize) -> Option<String> {
     let limit = whycodes_agent::mcp_load::SERVER_START_TIMEOUT.as_secs();
     (servers > 0).then(|| {
-        format!("Connecting {servers} MCP server(s) before accepting requests (up to {limit} s)...")
+        format!("Connecting {servers} MCP server(s); requests wait until then (up to {limit} s)...")
     })
 }
 

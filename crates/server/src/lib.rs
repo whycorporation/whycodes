@@ -39,10 +39,16 @@ pub struct AppState {
     pub project_dir: PathBuf,
     /// In-process session map (warm across requests).
     pub sessions: Arc<std::sync::Mutex<HashMap<String, SessionHandle>>>,
-    /// Max agent steps per chat request (`None` = unlimited, as in the TUI).
+    /// Max agent steps per run (`None` = unlimited). A request may ask for
+    /// fewer. `serve` sets it from [`max_turns_from`].
     pub max_turns: Option<usize>,
+    /// One permit per run in flight ([`MAX_CONCURRENT_RUNS`]); a request
+    /// that finds none is refused instead of queued.
+    pub run_slots: Arc<tokio::sync::Semaphore>,
     /// True when MCP / plugins were loaded at startup.
     pub mcp_warm: bool,
+    /// Configured MCP servers that did not connect at startup.
+    pub mcp_failed: Arc<[String]>,
     /// True when a workspace file index was started.
     pub index_warm: bool,
     /// When the server process started (for `/api/health` uptime).
@@ -102,6 +108,13 @@ impl AppState {
         before - map.len()
     }
 
+    /// Whether `path` is this daemon's project or a directory inside it.
+    /// The daemon serves one project: its token lives in that project's
+    /// `serve.lock`, so it must not hand out the sessions of another one.
+    pub fn serves_project(&self, path: &std::path::Path) -> bool {
+        real_path(path).starts_with(real_path(&self.project_dir))
+    }
+
     pub fn list_session_ids(&self) -> Vec<String> {
         self.sessions
             .lock()
@@ -143,7 +156,20 @@ impl AppState {
     }
 }
 
+/// `path` with links resolved. The part that does not exist (a deleted
+/// project, a folder not created yet) is kept as given under its nearest
+/// existing ancestor, so it still compares against a resolved root.
+fn real_path(path: &std::path::Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(ancestor) {
+            return real.join(path.strip_prefix(ancestor).unwrap_or(path));
+        }
+    }
+    path.to_path_buf()
+}
+
 /// Idle long enough, held by nobody else, non-empty, and saved just now.
+/// A memory-only session is never saved, so it stays.
 fn evictable(handle: &SessionHandle, idle: std::time::Duration) -> bool {
     let Ok(session) = handle.try_lock() else {
         return false;
@@ -152,7 +178,7 @@ fn evictable(handle: &SessionHandle, idle: std::time::Duration) -> bool {
     Arc::strong_count(handle) == 1
         && !session.messages.is_empty()
         && quiet.to_std().is_ok_and(|q| q >= idle)
-        && routes::save_session(&session).is_ok()
+        && routes::save_session(&session) == Ok(true)
 }
 
 /// How often the daemon looks for idle sessions to drop from memory.
@@ -173,6 +199,31 @@ pub fn spawn_session_eviction(
         }
     })
 }
+
+/// Steps one run may take unless [`MAX_TURNS_ENV`] says otherwise. A run
+/// that needs more is almost always a loop, and each step is a paid request.
+pub const DEFAULT_MAX_TURNS: usize = 200;
+
+/// Env var for the daemon's step ceiling per run; `0` removes it.
+pub const MAX_TURNS_ENV: &str = "WHYCODES_SERVE_MAX_TURNS";
+
+/// The ceiling `serve` starts with: [`MAX_TURNS_ENV`] when it is a number
+/// (`0` = unlimited), else [`DEFAULT_MAX_TURNS`].
+pub fn max_turns_from(env: Option<String>) -> Option<usize> {
+    match env.and_then(|v| v.trim().parse::<usize>().ok()) {
+        Some(0) => None,
+        Some(n) => Some(n),
+        None => Some(DEFAULT_MAX_TURNS),
+    }
+}
+
+/// Runs the daemon works on at once, queued ones included. Each holds a
+/// session, an event queue and usually a provider stream.
+pub const MAX_CONCURRENT_RUNS: usize = 16;
+
+/// Events one run may have waiting for its client. Past this the client is
+/// not reading, and the run is cancelled rather than buffered without end.
+pub const EVENT_QUEUE_CAP: usize = 4096;
 
 /// Env var that fixes the daemon's bearer token (scripts, SDK launches);
 /// unset, `serve` makes a random one.
@@ -262,6 +313,83 @@ pub fn create_router(state: AppState) -> Router {
         // (axum rejects overlapping `/s/{id}` + `/s/{id}.json`).
         .merge(shares)
         .with_state(state)
+}
+
+/// What the daemon can say about itself before it is ready.
+#[derive(Clone)]
+pub struct Boot {
+    /// The full router, once [`create_router`] could be called.
+    pub ready: tokio::sync::watch::Receiver<Option<Router>>,
+    pub auth_token: Arc<str>,
+    pub project_dir: PathBuf,
+    pub started_at: std::time::Instant,
+}
+
+/// The router `serve` listens with from its first moment. A stuck MCP server
+/// used to keep the port closed: nothing could tell a starting daemon from a
+/// dead one. Health now answers at once (`ready: false`); every other
+/// request waits for the full router and is then handled by it.
+pub fn create_boot_router(boot: Boot) -> Router {
+    Router::new().fallback(boot_dispatch).with_state(boot)
+}
+
+async fn boot_dispatch(State(boot): State<Boot>, request: Request) -> Response {
+    let mut ready = boot.ready.clone();
+    let starting = ready.borrow().is_none();
+    if starting && let Some(health) = starting_health(&boot, &request) {
+        return health;
+    }
+    let router = match ready.wait_for(Option::is_some).await {
+        Ok(router) => router.clone(),
+        // `serve` gave up before it was ready.
+        Err(_closed) => None,
+    };
+    match router {
+        Some(router) => tower::ServiceExt::oneshot(router, request)
+            .await
+            .into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+/// The health answer of a daemon that is still starting; `None` for any
+/// other path. Needs the token like the real routes.
+fn starting_health(boot: &Boot, request: &Request) -> Option<Response> {
+    let path = request.uri().path();
+    if path != "/v1/health" && path != "/api/health" {
+        return None;
+    }
+    if !bearer_matches(request.headers(), &boot.auth_token) {
+        return Some(StatusCode::UNAUTHORIZED.into_response());
+    }
+    let project = boot.project_dir.display().to_string();
+    let uptime_secs = boot.started_at.elapsed().as_secs();
+    if path == "/v1/health" {
+        return Some(
+            axum::Json(whycodes_protocol::sdk::Handshake {
+                protocol: whycodes_protocol::sdk::PROTOCOL_MAJOR,
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                healthy: true,
+                project,
+                uptime_secs,
+                sessions_in_memory: 0,
+                storage_ok: AppState::open_db().is_some(),
+                ready: false,
+                mcp_failed: Vec::new(),
+            })
+            .into_response(),
+        );
+    }
+    Some(
+        axum::Json(serde_json::json!({
+            "status": "starting",
+            "version": env!("CARGO_PKG_VERSION"),
+            "warm": { "mcp": false, "index": false, "sessions_in_memory": 0 },
+            "project": project,
+            "uptime_secs": uptime_secs,
+        }))
+        .into_response(),
+    )
 }
 
 #[cfg(test)]

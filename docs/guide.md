@@ -133,6 +133,18 @@ every value in a `headers` table. A whole `${VAR}` reference is a name, not
 a secret, and prints as written. Setting a secret works; its confirmation
 does not echo the value.
 
+The daemon listens as soon as it starts. While it still connects its MCP
+servers, `/v1/health` answers with `ready: false` (`/api/health` with
+`status: "starting"`) and every other request waits until it is ready, at
+most the per-server start timeout. Servers that did not connect are listed
+in `mcp_failed`; the daemon runs without their tools.
+
+The daemon bounds what one client can use. A run takes at most 200 agent
+steps (`WHYCODES_SERVE_MAX_TURNS=<n>`, `0` for no limit); a request may ask
+for fewer with `max_turns`, never for more. At most 16 runs are in flight,
+queued ones included: the next one answers `429`. A run whose client stops
+reading its event stream is cancelled once 4096 events are waiting.
+
 `whycodes serve` writes `.whycodes/serve.lock` (pid, port, token; owner-only
 on Unix). Every `/api` and `/v1` request must send
 `Authorization: Bearer <token>`: loopback is not a boundary, since any web
@@ -638,6 +650,12 @@ spending tokens.
 `get_history` / `peek`, `list_models` / `set_model`, `rename` / `rewind` /
 `compact` are on `/v1`. `run_structured` retries until the reply matches a
 JSON Schema subset. Branch on `SdkError.code`.
+
+A daemon serves one project: it lists and loads only the sessions saved for
+its project directory (or a folder inside it). `persist: false` on
+`POST /v1/sessions` keeps a session in the daemon's memory for its whole
+life: it is never written to the database or the recall index. `rename`,
+`rewind` and `compact` answer 500 when the change could not be saved.
 
 Same protocol from Node (zero runtime deps, Node 18+):
 
@@ -1591,7 +1609,7 @@ sandbox = "workspace"                 # off | workspace
 sandbox_network = true
 sandbox_fallback = "allow"            # allow | deny (when bwrap is missing)
 # network_allowlist = ["github.com", "crates.io", "*.npmjs.org"]
-# network_denylist = ["tracking.example.com"]
+# network_denylist = ["tracking.example.com", "private"]  # private = loopback/LAN/metadata addresses
 ```
 
 | Env | Effect |
