@@ -639,6 +639,12 @@ spending tokens.
 `compact` are on `/v1`. `run_structured` retries until the reply matches a
 JSON Schema subset. Branch on `SdkError.code`.
 
+A daemon serves one project: it lists and loads only the sessions saved for
+its project directory (or a folder inside it). `persist: false` on
+`POST /v1/sessions` keeps a session in the daemon's memory for its whole
+life: it is never written to the database or the recall index. `rename`,
+`rewind` and `compact` answer 500 when the change could not be saved.
+
 Same protocol from Node (zero runtime deps, Node 18+):
 
 ```ts

@@ -112,6 +112,24 @@ fn spawn_retain_is_noop_when_disabled() {
     );
 }
 
+/// Outside a runtime: reaching `tokio::spawn` would panic.
+#[test]
+fn spawn_retain_is_noop_for_a_memory_only_session() {
+    let mut session = make_session();
+    session.memory_only = true;
+    let registry = Arc::new(whycodes_llm::ProviderRegistry::default());
+    spawn_post_turn_retain(
+        &session,
+        "answer",
+        &MemorySettings::default(),
+        registry,
+        "anthropic",
+        "m",
+        "k",
+        None,
+    );
+}
+
 #[test]
 fn spawn_retain_skips_when_no_retain_and_no_inject() {
     let session = make_session();
