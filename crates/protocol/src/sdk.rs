@@ -161,8 +161,9 @@ pub enum SdkEvent {
 pub struct CreateSessionRequest {
     #[serde(default)]
     pub project: Option<String>,
-    /// `false` skips the save at creation. It does not keep the session out
-    /// of the database: the first run saves it.
+    /// `false` keeps the session in the daemon's memory only, for its
+    /// whole life: it is never saved, its turns stay out of the recall
+    /// index, and it is gone when the daemon stops.
     #[serde(default)]
     pub persist: Option<bool>,
 }

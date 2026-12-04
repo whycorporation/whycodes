@@ -690,6 +690,11 @@ pub struct Session {
     /// Not persisted.
     #[serde(skip)]
     pub turn_context: Option<String>,
+    /// Set by a host that was asked not to store this session (`persist:
+    /// false` on the daemon): it is never saved and its turns stay out of
+    /// the recall index. Not persisted itself: a loaded session was stored.
+    #[serde(skip)]
+    pub memory_only: bool,
     /// Model-only text pinned to earlier user prompts (recall, intent
     /// posture), re-applied to the same message on every request so the
     /// history stays byte-stable across steps and turns. Not persisted: a
@@ -854,6 +859,7 @@ impl Session {
             checkpoint: None,
             last_rewind_report: None,
             turn_context: None,
+            memory_only: false,
             pinned_suffixes: Vec::new(),
             instruction_dirs: Default::default(),
             stream_rules: Default::default(),
@@ -1996,6 +2002,7 @@ impl Session {
             checkpoint: None,
             last_rewind_report: None,
             turn_context: None,
+            memory_only: false,
             pinned_suffixes: Vec::new(),
             instruction_dirs: Default::default(),
             stream_rules: Default::default(),

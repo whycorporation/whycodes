@@ -45,7 +45,7 @@ pub async fn list_sessions(State(state): State<AppState>) -> Json<SessionList> {
     for id in &ids {
         push_live_v1_session(&mut sessions, state.get_session(id)).await;
     }
-    let rows = AppState::open_db().and_then(|db| db.list_sessions().ok());
+    let rows = crate::routes::project_rows(&state);
     // Without the database only the live sessions are known: say so, or an
     // outage reads as "this user has no saved sessions".
     let partial = rows.is_none();
@@ -104,11 +104,9 @@ pub async fn create_session(
         .unwrap_or_else(|| state.project_dir.clone());
     let (provider, model) = default_provider_model(&state.config);
     let prompt = system_prompt_for(&state.agent, &project, &provider, &model);
-    let session = whycodes_session::session::Session::new(project, prompt);
-    let persist = req.persist.unwrap_or(true);
-    if persist {
-        warn_persist("v1: failed to persist new session", save_session(&session));
-    }
+    let mut session = whycodes_session::session::Session::new(project, prompt);
+    session.memory_only = !req.persist.unwrap_or(true);
+    warn_persist("v1: failed to persist new session", save_session(&session));
     let info = SessionInfo {
         id: session.id.clone(),
         title: session.title.clone(),
@@ -492,6 +490,21 @@ pub async fn set_model(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Save a session a request just changed. The change is already in the
+/// daemon's memory; a 500 tells the client it did not reach the database,
+/// instead of a success it would take for durable. A memory-only session
+/// has nothing to save.
+fn saved_or_500(
+    context: &str,
+    session: &whycodes_session::session::Session,
+) -> Result<(), StatusCode> {
+    if warn_persist(context, save_session(session)) || session.memory_only {
+        Ok(())
+    } else {
+        Err(StatusCode::INTERNAL_SERVER_ERROR)
+    }
+}
+
 pub async fn rename(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -502,7 +515,7 @@ pub async fn rename(
         .ok_or(StatusCode::NOT_FOUND)?;
     let mut s = handle.lock().await;
     s.title = req.title;
-    warn_persist("v1: rename persist failed", save_session(&s));
+    saved_or_500("v1: rename persist failed", &s)?;
     Ok(Json(SessionInfo {
         id: s.id.clone(),
         title: s.title.clone(),
@@ -523,7 +536,7 @@ pub async fn rewind(
         .ok_or(StatusCode::NOT_FOUND)?;
     let mut s = handle.lock().await;
     s.revert_to(req.index);
-    warn_persist("v1: rewind persist failed", save_session(&s));
+    saved_or_500("v1: rewind persist failed", &s)?;
     Ok(Json(history_from_session(&s, None)))
 }
 
@@ -540,7 +553,7 @@ pub async fn compact(
     // full-replace (not a budget drop), so the field is unused.
     let _ = req.max_tokens;
     s.compact_full_replace_local();
-    warn_persist("v1: compact persist failed", save_session(&s));
+    saved_or_500("v1: compact persist failed", &s)?;
     Ok(Json(history_from_session(&s, None)))
 }
 
