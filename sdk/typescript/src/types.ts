@@ -53,6 +53,10 @@ export type Handshake = {
   sessions_in_memory: number;
   /** False when the daemon cannot open its session database. */
   storage_ok: boolean;
+  /** False while the daemon is still starting; other requests wait for it. */
+  ready: boolean;
+  /** MCP servers from the config that did not connect. */
+  mcp_failed: string[];
 };
 
 export type SessionInfo = {
@@ -416,6 +420,10 @@ export function parseHandshake(value: unknown): Handshake | null {
     uptime_secs: num(obj, "uptime_secs"),
     sessions_in_memory: num(obj, "sessions_in_memory"),
     storage_ok: bool(obj, "storage_ok", true),
+    ready: bool(obj, "ready", true),
+    mcp_failed: Array.isArray(obj.mcp_failed)
+      ? obj.mcp_failed.filter((name): name is string => typeof name === "string")
+      : [],
   };
 }
 

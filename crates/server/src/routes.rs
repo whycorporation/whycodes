@@ -218,6 +218,7 @@ pub async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "warm": {
             "mcp": state.mcp_warm,
+            "mcp_failed": &*state.mcp_failed,
             "index": state.index_warm,
             "sessions_in_memory": live,
         },

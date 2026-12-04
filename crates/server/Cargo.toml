@@ -28,9 +28,9 @@ futures.workspace = true
 async-stream.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]
-tower = { version = "0.5", features = ["util"] }
 tempfile = { workspace = true }
 
 [lints]
