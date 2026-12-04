@@ -16,8 +16,14 @@
 //! - `example.com` — apex and any subdomain (`api.example.com`).
 //! - `*.example.com` — subdomains only (not the apex).
 //! - `*` — match any host.
+//! - `private` (denylist only) — any loopback, private, link-local or
+//!   unspecified address, written in the URL or reached through DNS.
 //!
 //! Matching is case-insensitive. Ports and userinfo are stripped before match.
+//!
+//! A host name passes or fails by its name. The addresses it resolves to are
+//! checked against the denylist as well ([`NetworkPolicy::is_ip_denied`]), so
+//! a public name pointing at `127.0.0.1` does not get around a denied address.
 
 use serde::{Deserialize, Serialize};
 
@@ -50,12 +56,33 @@ impl NetworkPolicy {
         if self.denylist.iter().any(|p| host_matches_pattern(&host, p)) {
             return false;
         }
+        if host.parse().is_ok_and(|ip| self.is_ip_denied(ip)) {
+            return false;
+        }
         if self.allowlist.is_empty() {
             return true;
         }
         self.allowlist
             .iter()
             .any(|p| host_matches_pattern(&host, p))
+    }
+
+    /// Whether the denylist blocks `ip`: as a listed address, or through
+    /// the `private` keyword. For the addresses a host name resolves to.
+    pub fn is_ip_denied(&self, ip: std::net::IpAddr) -> bool {
+        let text = ip.to_string();
+        self.denylist.iter().any(|pattern| {
+            let pattern = normalize_host(pattern);
+            (pattern == PRIVATE_KEYWORD && is_private_ip(ip)) || pattern == text
+        })
+    }
+
+    /// The tool-result message for a host whose address is denied.
+    pub fn blocked_ip_message(&self, host: &str, ip: std::net::IpAddr, url: &str) -> String {
+        format!(
+            "Network policy blocked `{host}`: it resolves to {ip}, which the denylist blocks. URL: {url}\nDenied patterns: {}",
+            self.denylist.join(", ")
+        )
     }
 
     /// Parse host from `url` and check policy. On block, returns an error
@@ -106,6 +133,33 @@ fn blocked_message(host: &str, url: &str, policy: &NetworkPolicy) -> String {
          (or WHYCODES_NETWORK_ALLOWLIST / WHYCODES_NETWORK_DENYLIST).",
     );
     msg
+}
+
+/// Denylist entry that stands for every non-public address.
+pub const PRIVATE_KEYWORD: &str = "private";
+
+/// Loopback, private (RFC 1918, carrier-grade NAT, IPv6 unique local),
+/// link-local (cloud metadata lives there) or unspecified.
+pub fn is_private_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || (a == 100 && (64..128).contains(&b))
+        }
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_private_ip(std::net::IpAddr::V4(v4)),
+            None => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_unique_local()
+                    || v6.is_unicast_link_local()
+            }
+        },
+    }
 }
 
 /// Lowercase host, strip trailing dots and IPv6 brackets.
@@ -254,6 +308,57 @@ mod tests {
         assert_eq!(
             parse_domain_list("a.com, b.com\nc.com"),
             vec!["a.com", "b.com", "c.com"]
+        );
+    }
+
+    #[test]
+    fn the_denylist_reaches_addresses() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        for private in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.9",
+            "192.168.1.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "::1",
+            "::",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(is_private_ip(ip(private)), "{private}");
+        }
+        for public in [
+            "8.8.8.8",
+            "100.128.0.1",
+            "2606:4700::1111",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(!is_private_ip(ip(public)), "{public}");
+        }
+
+        let policy = NetworkPolicy {
+            allowlist: vec![],
+            denylist: vec!["Private".into(), "203.0.113.7".into()],
+        };
+        assert!(policy.is_ip_denied(ip("192.168.0.4")));
+        assert!(policy.is_ip_denied(ip("203.0.113.7")));
+        assert!(!policy.is_ip_denied(ip("203.0.113.8")));
+        // An address written in the URL is caught without a lookup.
+        assert!(!policy.is_host_allowed("10.0.0.1"));
+        assert!(!policy.is_host_allowed("[::1]"));
+        assert!(policy.is_host_allowed("8.8.8.8"));
+        assert!(policy.is_host_allowed("example.com"));
+        assert!(!NetworkPolicy::unrestricted().is_ip_denied(ip("127.0.0.1")));
+
+        let msg =
+            policy.blocked_ip_message("intranet.test", ip("10.0.0.1"), "http://intranet.test/");
+        assert!(msg.contains("resolves to 10.0.0.1"), "{msg}");
+        assert!(
+            msg.contains("Denied patterns: Private, 203.0.113.7"),
+            "{msg}"
         );
     }
 }

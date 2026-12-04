@@ -1609,7 +1609,7 @@ sandbox = "workspace"                 # off | workspace
 sandbox_network = true
 sandbox_fallback = "allow"            # allow | deny (when bwrap is missing)
 # network_allowlist = ["github.com", "crates.io", "*.npmjs.org"]
-# network_denylist = ["tracking.example.com"]
+# network_denylist = ["tracking.example.com", "private"]  # private = loopback/LAN/metadata addresses
 ```
 
 | Env | Effect |

@@ -46,6 +46,7 @@ async fn get_checked(ctx: &ToolContext, url: &str) -> Result<(String, reqwest::R
     let mut current = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         ctx.network.check_url(&current)?;
+        check_resolved(&ctx.network, &current).await?;
         let request = fetch_client()
             .get(&current)
             .header(
@@ -62,6 +63,31 @@ async fn get_checked(ctx: &ToolContext, url: &str) -> Result<(String, reqwest::R
     Err(format!(
         "Error fetching URL: more than {MAX_REDIRECTS} redirects from {url}"
     ))
+}
+
+/// The host passed the policy by name; the addresses it resolves to must
+/// not be denied either, or a public name pointing at a denied address
+/// (`private`, a metadata endpoint) gets around the denylist. The request
+/// resolves the name again, so this narrows the gap without closing it for
+/// a name whose answer changes between the two lookups.
+async fn check_resolved(
+    policy: &whycodes_core::network::NetworkPolicy,
+    url: &str,
+) -> Result<(), String> {
+    if policy.denylist.is_empty() {
+        return Ok(());
+    }
+    let host = whycodes_core::network::host_from_url(url)?;
+    let addrs = tokio::net::lookup_host((host.as_str(), 0))
+        .await
+        .map_err(|e| format!("Error fetching URL: could not resolve `{host}`: {e}"))?;
+    match addrs
+        .map(|addr| addr.ip())
+        .find(|ip| policy.is_ip_denied(*ip))
+    {
+        Some(ip) => Err(policy.blocked_ip_message(&host, ip, url)),
+        None => Ok(()),
+    }
 }
 
 fn fetch_send_error(e: reqwest::Error) -> String {
