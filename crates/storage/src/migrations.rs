@@ -98,6 +98,37 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
         create_fts(conn, table, "fts5")?;
     }
 
+    // After the index exists, so its delete trigger drops the entries too.
+    // Not fatal: another process may hold the write lock; the next open
+    // tries again.
+    if let Err(e) = purge_orphan_session_chunks(conn) {
+        tracing::debug!(error = %e, "orphan recall chunks not purged this time");
+    }
+
+    Ok(())
+}
+
+/// `state` key recording that [`purge_orphan_session_chunks`] ran.
+const ORPHAN_CHUNKS_PURGED: &str = "migration.orphan_session_chunks_purged";
+
+/// Once per database: drop the recall chunks of sessions that no longer
+/// exist. Deleting a session used to leave them behind, so its text (and any
+/// secret pasted into it) kept coming back in later prompts.
+fn purge_orphan_session_chunks(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let done = conn
+        .prepare("SELECT 1 FROM state WHERE key = ?1")?
+        .exists([ORPHAN_CHUNKS_PURGED])?;
+    if done {
+        return Ok(());
+    }
+    conn.execute(
+        "DELETE FROM session_chunks WHERE session_id NOT IN (SELECT id FROM sessions)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO state (key, value) VALUES (?1, '1')",
+        [ORPHAN_CHUNKS_PURGED],
+    )?;
     Ok(())
 }
 
@@ -285,6 +316,48 @@ mod tests {
         conn.execute("DELETE FROM memories WHERE id = 'm1'", [])
             .unwrap();
         assert_eq!(fts_hits(&conn, "memories", "linker"), 0);
+    }
+
+    #[test]
+    fn orphan_recall_chunks_are_purged_once() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+        let chunk = |id: &str, session: &str, text: &str| {
+            conn.execute(
+                "INSERT INTO session_chunks
+                     (id, project_key, session_id, turn_index, text, embedding, created_at)
+                     VALUES (?1, 'p', ?2, 0, ?3, x'', 'now')",
+                [id, session, text],
+            )
+            .unwrap();
+        };
+        // A database from before the purge: one live session, one deleted.
+        conn.execute_batch(
+            "INSERT INTO sessions (id, title) VALUES ('live', 't');
+             DELETE FROM state;",
+        )
+        .unwrap();
+        chunk("c1", "live", "kept turn");
+        chunk("c2", "gone", "deleted secret");
+
+        run_migrations(&conn).unwrap();
+        assert_eq!(fts_hits(&conn, "session_chunks", "kept"), 1);
+        assert_eq!(fts_hits(&conn, "session_chunks", "secret"), 0);
+
+        // Once: a chunk written before its session row is not swept later.
+        chunk("c3", "unsaved", "fresh turn");
+        run_migrations(&conn).unwrap();
+        assert_eq!(fts_hits(&conn, "session_chunks", "fresh"), 1);
+    }
+
+    #[test]
+    fn a_failed_purge_does_not_fail_the_open() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The marker cannot be written: `state` has no `value` column.
+        conn.execute_batch("CREATE TABLE state (key TEXT PRIMARY KEY);")
+            .unwrap();
+        run_migrations(&conn).unwrap();
+        assert!(purge_orphan_session_chunks(&conn).is_err());
     }
 
     #[test]
