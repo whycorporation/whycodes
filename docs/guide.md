@@ -133,6 +133,12 @@ every value in a `headers` table. A whole `${VAR}` reference is a name, not
 a secret, and prints as written. Setting a secret works; its confirmation
 does not echo the value.
 
+The daemon listens as soon as it starts. While it still connects its MCP
+servers, `/v1/health` answers with `ready: false` (`/api/health` with
+`status: "starting"`) and every other request waits until it is ready, at
+most the per-server start timeout. Servers that did not connect are listed
+in `mcp_failed`; the daemon runs without their tools.
+
 The daemon bounds what one client can use. A run takes at most 200 agent
 steps (`WHYCODES_SERVE_MAX_TURNS=<n>`, `0` for no limit); a request may ask
 for fewer with `max_turns`, never for more. At most 16 runs are in flight,

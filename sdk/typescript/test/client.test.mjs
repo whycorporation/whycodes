@@ -30,6 +30,12 @@ test("protocol major is 1", () => {
   assert.equal(hs?.storage_ok, true);
   const down = parseHandshake({ protocol: 1, storage_ok: false });
   assert.equal(down?.storage_ok, false);
+  // The same for `ready` and `mcp_failed`.
+  assert.equal(hs?.ready, true);
+  assert.deepEqual(hs?.mcp_failed, []);
+  const starting = parseHandshake({ protocol: 1, ready: false, mcp_failed: ["git", 3] });
+  assert.equal(starting?.ready, false);
+  assert.deepEqual(starting?.mcp_failed, ["git"]);
 });
 
 test("error codes and known evs are non-empty", () => {

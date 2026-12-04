@@ -39,6 +39,8 @@ async fn health(axum::extract::State(mode): axum::extract::State<Mode>) -> impl 
             uptime_secs: 1,
             sessions_in_memory: 0,
             storage_ok: true,
+            ready: true,
+            mcp_failed: Vec::new(),
         })
         .into_response(),
         _ => Json(Handshake {
@@ -49,6 +51,8 @@ async fn health(axum::extract::State(mode): axum::extract::State<Mode>) -> impl 
             uptime_secs: 1,
             sessions_in_memory: 1,
             storage_ok: true,
+            ready: true,
+            mcp_failed: Vec::new(),
         })
         .into_response(),
     }
@@ -251,6 +255,8 @@ async fn healthy() -> Json<Handshake> {
         uptime_secs: 1,
         sessions_in_memory: 0,
         storage_ok: true,
+        ready: true,
+        mcp_failed: Vec::new(),
     })
 }
 
@@ -1249,6 +1255,8 @@ async fn guarded_health(headers: axum::http::HeaderMap) -> impl IntoResponse {
         uptime_secs: 1,
         sessions_in_memory: 0,
         storage_ok: true,
+        ready: true,
+        mcp_failed: Vec::new(),
     })
     .into_response()
 }

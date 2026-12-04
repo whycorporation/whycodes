@@ -47,6 +47,8 @@ pub struct AppState {
     pub run_slots: Arc<tokio::sync::Semaphore>,
     /// True when MCP / plugins were loaded at startup.
     pub mcp_warm: bool,
+    /// Configured MCP servers that did not connect at startup.
+    pub mcp_failed: Arc<[String]>,
     /// True when a workspace file index was started.
     pub index_warm: bool,
     /// When the server process started (for `/api/health` uptime).
@@ -311,6 +313,83 @@ pub fn create_router(state: AppState) -> Router {
         // (axum rejects overlapping `/s/{id}` + `/s/{id}.json`).
         .merge(shares)
         .with_state(state)
+}
+
+/// What the daemon can say about itself before it is ready.
+#[derive(Clone)]
+pub struct Boot {
+    /// The full router, once [`create_router`] could be called.
+    pub ready: tokio::sync::watch::Receiver<Option<Router>>,
+    pub auth_token: Arc<str>,
+    pub project_dir: PathBuf,
+    pub started_at: std::time::Instant,
+}
+
+/// The router `serve` listens with from its first moment. A stuck MCP server
+/// used to keep the port closed: nothing could tell a starting daemon from a
+/// dead one. Health now answers at once (`ready: false`); every other
+/// request waits for the full router and is then handled by it.
+pub fn create_boot_router(boot: Boot) -> Router {
+    Router::new().fallback(boot_dispatch).with_state(boot)
+}
+
+async fn boot_dispatch(State(boot): State<Boot>, request: Request) -> Response {
+    let mut ready = boot.ready.clone();
+    let starting = ready.borrow().is_none();
+    if starting && let Some(health) = starting_health(&boot, &request) {
+        return health;
+    }
+    let router = match ready.wait_for(Option::is_some).await {
+        Ok(router) => router.clone(),
+        // `serve` gave up before it was ready.
+        Err(_closed) => None,
+    };
+    match router {
+        Some(router) => tower::ServiceExt::oneshot(router, request)
+            .await
+            .into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+/// The health answer of a daemon that is still starting; `None` for any
+/// other path. Needs the token like the real routes.
+fn starting_health(boot: &Boot, request: &Request) -> Option<Response> {
+    let path = request.uri().path();
+    if path != "/v1/health" && path != "/api/health" {
+        return None;
+    }
+    if !bearer_matches(request.headers(), &boot.auth_token) {
+        return Some(StatusCode::UNAUTHORIZED.into_response());
+    }
+    let project = boot.project_dir.display().to_string();
+    let uptime_secs = boot.started_at.elapsed().as_secs();
+    if path == "/v1/health" {
+        return Some(
+            axum::Json(whycodes_protocol::sdk::Handshake {
+                protocol: whycodes_protocol::sdk::PROTOCOL_MAJOR,
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                healthy: true,
+                project,
+                uptime_secs,
+                sessions_in_memory: 0,
+                storage_ok: AppState::open_db().is_some(),
+                ready: false,
+                mcp_failed: Vec::new(),
+            })
+            .into_response(),
+        );
+    }
+    Some(
+        axum::Json(serde_json::json!({
+            "status": "starting",
+            "version": env!("CARGO_PKG_VERSION"),
+            "warm": { "mcp": false, "index": false, "sessions_in_memory": 0 },
+            "project": project,
+            "uptime_secs": uptime_secs,
+        }))
+        .into_response(),
+    )
 }
 
 #[cfg(test)]
