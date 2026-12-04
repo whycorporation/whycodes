@@ -117,20 +117,18 @@ const ORPHAN_CHUNKS_PURGED: &str = "migration.orphan_session_chunks_purged";
 /// exist. Deleting a session used to leave them behind, so its text (and any
 /// secret pasted into it) kept coming back in later prompts.
 fn purge_orphan_session_chunks(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let done = conn
-        .prepare("SELECT 1 FROM state WHERE key = ?1")?
-        .exists([ORPHAN_CHUNKS_PURGED])?;
-    if done {
+    // One statement per line: a `)?;` on a line of its own counts as a line
+    // that only runs when the statement fails.
+    const DONE: &str = "SELECT 1 FROM state WHERE key = ?1";
+    const PURGE: &str =
+        "DELETE FROM session_chunks WHERE session_id NOT IN (SELECT id FROM sessions)";
+    const MARK: &str = "INSERT INTO state (key, value) VALUES (?1, '1')";
+    let mut done = conn.prepare(DONE)?;
+    if done.exists([ORPHAN_CHUNKS_PURGED])? {
         return Ok(());
     }
-    conn.execute(
-        "DELETE FROM session_chunks WHERE session_id NOT IN (SELECT id FROM sessions)",
-        [],
-    )?;
-    conn.execute(
-        "INSERT INTO state (key, value) VALUES (?1, '1')",
-        [ORPHAN_CHUNKS_PURGED],
-    )?;
+    conn.execute(PURGE, [])?;
+    conn.execute(MARK, [ORPHAN_CHUNKS_PURGED])?;
     Ok(())
 }
 
