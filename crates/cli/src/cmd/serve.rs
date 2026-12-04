@@ -193,7 +193,12 @@ pub(crate) async fn cmd_serve(port: u16, no_takeover: bool) -> anyhow::Result<()
         config: Arc::new(config),
         project_dir: project_dir.clone(),
         sessions: Arc::new(std::sync::Mutex::new(HashMap::new())),
-        max_turns: None,
+        max_turns: whycodes_server::max_turns_from(
+            std::env::var(whycodes_server::MAX_TURNS_ENV).ok(),
+        ),
+        run_slots: Arc::new(tokio::sync::Semaphore::new(
+            whycodes_server::MAX_CONCURRENT_RUNS,
+        )),
         mcp_warm: true,
         index_warm: true,
         started_at: std::time::Instant::now(),

@@ -133,6 +133,12 @@ every value in a `headers` table. A whole `${VAR}` reference is a name, not
 a secret, and prints as written. Setting a secret works; its confirmation
 does not echo the value.
 
+The daemon bounds what one client can use. A run takes at most 200 agent
+steps (`WHYCODES_SERVE_MAX_TURNS=<n>`, `0` for no limit); a request may ask
+for fewer with `max_turns`, never for more. At most 16 runs are in flight,
+queued ones included: the next one answers `429`. A run whose client stops
+reading its event stream is cancelled once 4096 events are waiting.
+
 `whycodes serve` writes `.whycodes/serve.lock` (pid, port, token; owner-only
 on Unix). Every `/api` and `/v1` request must send
 `Authorization: Bearer <token>`: loopback is not a boundary, since any web
