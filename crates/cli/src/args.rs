@@ -77,7 +77,8 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub plain: bool,
 
-    /// Continue the most recently updated saved session
+    /// Continue this project's most recently updated saved session (any
+    /// project's when this one has none)
     #[arg(short = 'c', long = "continue", global = true)]
     pub continue_session: bool,
 

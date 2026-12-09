@@ -342,9 +342,9 @@ pub(crate) fn resume_session_into(
     fork: bool,
 ) -> anyhow::Result<bool> {
     let db = open_db()?;
-    let Some(loaded) =
-        whycodes_tui::resolve_and_load_session(&db, want).map_err(|e| anyhow::anyhow!("{e}"))?
-    else {
+    let here = session.project_path.clone();
+    let found = whycodes_tui::resolve_and_load_session_in(&db, want, Some(&here));
+    let Some(loaded) = found.map_err(|e| anyhow::anyhow!("{e}"))? else {
         return Ok(false);
     };
     let system_prompt = session.system_prompt.clone();
