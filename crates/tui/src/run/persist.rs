@@ -394,18 +394,29 @@ fn upgrade_loaded_title(
     Some(loaded.title)
 }
 
+/// `-N` as a zero-based offset into the sessions, newest first: `-1` is 0.
+/// A session id never starts with `-`, so this cannot shadow one.
+fn sessions_back(want: &str) -> Option<usize> {
+    want.strip_prefix('-')?
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)
+}
+
 /// Resolve `want` against the session table and load the full transcript.
 ///
 /// - [`RESUME_LATEST`] → first row of `list_sessions` (ORDER BY updated_at DESC)
+/// - `-N` → the Nth row of that list (`-1` is the latest, `-2` the one before)
 /// - exact id match
 /// - otherwise unique prefix (case-insensitive); ambiguous prefix → error
 pub fn resolve_and_load_session(
     db: &whycodes_storage::db::Database,
     want: &str,
 ) -> anyhow::Result<Option<Session>> {
-    if want == RESUME_LATEST || want.eq_ignore_ascii_case("latest") {
+    let latest = want == RESUME_LATEST || want.eq_ignore_ascii_case("latest");
+    if let Some(back) = latest.then_some(0).or_else(|| sessions_back(want)) {
         let list = db.list_sessions()?;
-        let Some(row) = list.into_iter().next() else {
+        let Some(row) = list.into_iter().nth(back) else {
             return Ok(None);
         };
         return Ok(Session::load_from_db(db, &row.id)?);
