@@ -128,6 +128,43 @@ pub(crate) fn resolve_agent(cli: &Cli, config: &Config) -> String {
         .unwrap_or_else(|| config.default_agent.clone())
 }
 
+/// The prompt argument that means "read the prompt from standard input"
+/// (`git diff | whycodes generate -`).
+pub(crate) const STDIN_PROMPT: &str = "-";
+
+/// Everything on standard input, for [`stdin_prompts`].
+pub(crate) fn read_stdin() -> std::io::Result<String> {
+    std::io::read_to_string(std::io::stdin())
+}
+
+/// `prompts` with a [`STDIN_PROMPT`] entry replaced by what `read` returns.
+/// Standard input is read once, and only when a prompt asks for it.
+pub(crate) fn stdin_prompts(
+    prompts: &[String],
+    read: impl FnOnce() -> std::io::Result<String>,
+) -> anyhow::Result<Vec<String>> {
+    let wanted = prompts.iter().filter(|p| *p == STDIN_PROMPT).count();
+    if wanted == 0 {
+        return Ok(prompts.to_vec());
+    }
+    if wanted > 1 {
+        anyhow::bail!("`-` reads the prompt from stdin and can be given once");
+    }
+    let text = read().map_err(|e| anyhow::anyhow!("reading the prompt from stdin: {e}"))?;
+    let text = text.trim();
+    if text.is_empty() {
+        anyhow::bail!("`-` reads the prompt from stdin, but stdin was empty");
+    }
+    let fill = |p: &String| {
+        if p == STDIN_PROMPT {
+            text.to_string()
+        } else {
+            p.clone()
+        }
+    };
+    Ok(prompts.iter().map(fill).collect())
+}
+
 pub(crate) fn resolve_dir(cli: &Cli) -> PathBuf {
     match &cli.dir {
         Some(d) if d != "." => PathBuf::from(d),
