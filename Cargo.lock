@@ -6013,9 +6013,9 @@ dependencies = [
 
 [[package]]
 name = "uu_wc"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e45457ac8613955d62a62e2cea12aab7023a4d015c24a30b4719ee9138d8598d"
+checksum = "6a1aaa33341b45ea79a32a134b2945b2de6b21db43ccdcda08d26dcb18050cc9"
 dependencies = [
  "bytecount",
  "clap",
@@ -6024,7 +6024,7 @@ dependencies = [
  "rustix",
  "thiserror 2.0.21",
  "unicode-width 0.2.3",
- "uucore 0.12.0",
+ "uucore 0.13.0",
 ]
 
 [[package]]
