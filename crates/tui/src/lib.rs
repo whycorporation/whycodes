@@ -29,6 +29,7 @@ pub mod session_runtime;
 pub mod terminal_setup;
 pub mod theme;
 pub mod toast;
+pub(crate) mod typeahead;
 pub mod ui;
 pub mod wheel;
 pub mod widgets;

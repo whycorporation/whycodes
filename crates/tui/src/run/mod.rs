@@ -1307,6 +1307,7 @@ pub async fn run(opts: TuiRunOptions) -> anyhow::Result<TuiExit> {
                 }
 
                 for ev in batch {
+                    note_typing(&mut app, &ev);
                     if apply_permission_overlay_event(&mut app, &mut rt, &ev) {
                         continue;
                     }

@@ -12525,3 +12525,63 @@ fn permissions_answered_remotely_leave_the_queue_and_close_the_dialog() {
     assert!(rt.pending_perm_queue.is_empty());
     assert_eq!(app.status_message, "Answered from Telegram");
 }
+
+#[test]
+fn a_prompt_that_opens_mid_typing_ignores_the_next_answer_key() {
+    let mut app = TuiApp::from_config(TuiAppConfig::default());
+    let mut rt = test_runtime();
+    // The user is typing a follow-up when the permission prompt opens.
+    note_typing(&mut app, &press(KeyCode::Char('o')));
+    app.ask_permission("bash", "rm -rf build");
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    rt.pending_perm_queue
+        .push_back(whycodes_agent::PermissionRequest {
+            tool_name: "bash".into(),
+            detail: "rm -rf build".into(),
+            reply: tx,
+        });
+    // Keys pressed over the prompt are not typing, and Enter is swallowed.
+    note_typing(&mut app, &press(KeyCode::Enter));
+    assert!(apply_permission_overlay_event(
+        &mut app,
+        &mut rt,
+        &press(KeyCode::Enter)
+    ));
+    assert!(rx.try_recv().is_err(), "the held key must not answer");
+    assert_eq!(app.status_message, crate::typeahead::HELD_NOTE);
+    assert_eq!(rt.pending_perm_queue.len(), 1);
+    // A key that is not an answer still falls through.
+    assert!(!apply_permission_overlay_event(
+        &mut app,
+        &mut rt,
+        &press(KeyCode::Char('x'))
+    ));
+
+    // Typed and sent with Enter before the prompt opened: it answers at once.
+    let mut app = TuiApp::from_config(TuiAppConfig::default());
+    note_typing(&mut app, &press(KeyCode::Char('o')));
+    note_typing(&mut app, &press(KeyCode::Enter));
+    app.ask_permission("bash", "ls");
+    assert!(apply_permission_overlay_event(
+        &mut app,
+        &mut rt,
+        &press(KeyCode::Char('y'))
+    ));
+    assert_eq!(rt.pending_perm_queue.len(), 0);
+
+    // The same for a question: the typed digit does not pick an option.
+    let mut app = TuiApp::from_config(TuiAppConfig::default());
+    note_typing(&mut app, &Event::Resize(80, 24));
+    note_typing(&mut app, &press(KeyCode::Char('2')));
+    app.ask_question(vec![sample_question()]);
+    assert!(apply_question_overlay_event(
+        &mut app,
+        &mut rt,
+        &press(KeyCode::Char('2'))
+    ));
+    assert!(matches!(
+        app.dialogs.active(),
+        Some(DialogKind::Question(_))
+    ));
+    assert_eq!(app.status_message, crate::typeahead::HELD_NOTE);
+}

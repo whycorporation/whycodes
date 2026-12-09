@@ -1611,6 +1611,8 @@ pub struct TuiApp {
     /// Tab over an open permission prompt: keys edit the prompt box, and
     /// Enter denies the pending asks and sends the text to the running turn.
     pub(crate) permission_reply_focus: bool,
+    /// Holds a prompt's answer keys when it opened while the user typed.
+    pub(crate) typeahead: crate::typeahead::TypeAhead,
     /// Agent switch from the picker dialog (prompt footer click / `/agent`).
     pub(crate) pending_agent: Option<String>,
     /// `/tree` rows (built from the session when the picker opens).
@@ -2463,6 +2465,7 @@ impl TuiApp {
             approval_picker_selected: 0,
             approval_mode: ApprovalMode::Auto,
             permission_reply_focus: false,
+            typeahead: Default::default(),
             pending_agent: None,
             tree_rows: Vec::new(),
             tree_selected: 0,
@@ -3798,6 +3801,7 @@ impl TuiApp {
     pub fn ask_permission(&mut self, tool_name: impl Into<String>, detail: impl Into<String>) {
         // Each prompt opens on its y/n keys; Tab moves to the prompt box.
         self.permission_reply_focus = false;
+        self.typeahead.prompt_opened_at(Instant::now());
         self.mode = AppMode::Dialog;
         self.key_context = KeymapContext::Dialog;
         self.current_agent_state = AgentState::WaitingForPermission;
@@ -3809,6 +3813,7 @@ impl TuiApp {
 
     /// Open an interactive questionnaire (agent `question` tool).
     pub fn ask_question(&mut self, questions: Vec<QuestionSpec>) {
+        self.typeahead.prompt_opened_at(Instant::now());
         self.mode = AppMode::Dialog;
         self.key_context = KeymapContext::Dialog;
         self.current_agent_state = AgentState::WaitingForQuestion;
