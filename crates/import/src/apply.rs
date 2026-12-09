@@ -172,7 +172,7 @@ mod tests {
         assert!(again.mcp_add.is_empty());
     }
 
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use crate::TEST_ENV_LOCK as ENV_LOCK;
 
     fn lock_env() -> std::sync::MutexGuard<'static, ()> {
         ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
