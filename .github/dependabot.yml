@@ -9,6 +9,12 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
+      # The embedded shell pins these to one release line; bumping them one
+      # at a time leaves the lock file with two copies of uucore.
+      coreutils:
+        patterns:
+          - "uucore"
+          - "uu_*"
       rust-minor:
         update-types:
           - minor
