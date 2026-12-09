@@ -65,7 +65,7 @@ grep-regex.workspace = true
 grep-printer = { version = "=0.3.2", default-features = false }
 globset = "=0.4.22"
 walkdir = "=2.5.1"
-uucore = "=0.12.0"
+uucore = "=0.13.0"
 uu_cat = "=0.12.0"
 uu_cp = "=0.13.0"
 uu_cut = "=0.13.0"
