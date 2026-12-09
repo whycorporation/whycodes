@@ -89,3 +89,17 @@ fn approval_mode_flag_takes_presets_and_aliases_anywhere() {
         "{err}"
     );
 }
+
+#[test]
+fn resume_takes_a_relative_session_number() {
+    for args in [
+        &["whycodes", "--resume", "-2"][..],
+        &["whycodes", "--resume=-2"][..],
+        &["whycodes", "run", "-r", "-2", "hi"][..],
+    ] {
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert_eq!(cli.resume.as_deref(), Some("-2"), "{args:?}");
+    }
+    // A flag after `--resume` is still a missing value, not the session id.
+    assert!(Cli::try_parse_from(["whycodes", "--resume", "--fork"]).is_err());
+}

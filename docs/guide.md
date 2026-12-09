@@ -68,7 +68,7 @@ Options (global):
   -a, --agent <AGENT>        Agent name to use
   -d, --dir <DIR>            Project directory (defaults to cwd)
   -c, --continue             Resume the most recently updated session
-  -r, --resume <SESSION_ID>  Resume a saved session (full id or unique prefix)
+  -r, --resume <SESSION_ID>  Resume a saved session (full id, unique prefix, or -N)
       --fork                 With -c / -r: continue in a copy, keep the original
       --plain                Line-based stdin REPL instead of the TUI
       --debug                Write debug logs under the data dir
@@ -173,6 +173,7 @@ whycodes run "Where is the retry logic?" -d ./my-project
 whycodes --continue
 whycodes --resume a1b2c3d4
 whycodes --resume a1b2c3d4 --fork   # branch off; a1b2c3d4 stays as it was
+whycodes --resume -2                 # the session before the latest one
 whycodes session search retry loop   # sessions whose messages mention both words
 whycodes session import ./transcript.jsonl --from auto
 whycodes -P openai -m gpt-4o generate "Refactor this module"
