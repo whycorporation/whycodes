@@ -5888,19 +5888,18 @@ dependencies = [
 
 [[package]]
 name = "uu_mv"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5108b8ea076d2d45f2aa4e546c0fa2cecd25fb2f5b44aa56a95c15d59c9da7c8"
+checksum = "f5b3d6ecf882d98f56d59aae508d7803774768e2bc83a434bd267ef644a724d3"
 dependencies = [
  "clap",
  "fluent",
  "indicatif",
- "libc",
  "nix 0.31.3",
  "rustc-hash",
  "rustix",
  "thiserror 2.0.21",
- "uucore 0.12.0",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -6087,7 +6086,6 @@ dependencies = [
  "unicode-width 0.2.3",
  "unit-prefix",
  "uucore_procs 0.12.0",
- "walkdir",
  "wild",
  "windows-sys 0.61.2",
  "xattr",
