@@ -483,7 +483,16 @@ async fn zero_idle_timeout_does_not_evict() {
 async fn missing_binary_message_when_markers_match() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("Cargo.toml"), "[package]\n").unwrap();
-    let tool = LspTool::new();
+    // The host may have rust-analyzer installed; name a binary no host has.
+    let mut overlay = LspSettings::default();
+    overlay.servers.insert(
+        "rust-analyzer".into(),
+        LspServerSpec {
+            command: Some("whycodes-no-such-rust-analyzer".into()),
+            ..LspServerSpec::default()
+        },
+    );
+    let tool = LspTool::with_overlay(&overlay);
     let ctx = ToolContext::new(dir.path().to_str().unwrap());
     let path = dir.path().join("x.rs");
     let result = tool
