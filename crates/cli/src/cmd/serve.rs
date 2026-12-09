@@ -359,7 +359,7 @@ pub(crate) fn serve_start_line(port: u16) -> String {
 
 /// What `serve` prints before it connects the configured MCP servers.
 pub(crate) fn mcp_wait_line(servers: usize) -> Option<String> {
-    let limit = whycodes_agent::mcp_load::SERVER_START_TIMEOUT.as_secs();
+    let limit = whycodes_agent::mcp_load::server_start_timeout().as_secs();
     (servers > 0).then(|| {
         format!("Connecting {servers} MCP server(s); requests wait until then (up to {limit} s)...")
     })

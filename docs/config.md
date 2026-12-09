@@ -338,6 +338,12 @@ edit the global file.
 | `url` | — | — | Remote endpoint for `http` / `sse` / `auto`. Required for those transports. |
 | `headers` | — | — | Extra HTTP headers for a remote server. An `Authorization` header here wins over a token stored by `whycodes mcp login`. |
 
+A server gets 60 seconds to start and list its tools; one that takes longer
+is dropped with a note. `WHYCODES_MCP_START_TIMEOUT` (seconds, 1 to 600)
+changes that for the process. The TUI connects servers in the background,
+but a headless run (`generate`, `run --format json`) waits for them before
+its first turn, so CI may want a lower value.
+
 ## `[[hooks]]`
 
 Shell hooks around tool calls and session lifecycle. A non-empty list in a

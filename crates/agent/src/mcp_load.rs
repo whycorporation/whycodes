@@ -91,13 +91,31 @@ pub async fn register_mcp_tools(
     executor: &mut ToolExecutor,
     config: &Config,
 ) -> (usize, Vec<McpServerHandle>, Vec<McpFailure>) {
-    register_mcp_tools_within(executor, config, SERVER_START_TIMEOUT).await
+    register_mcp_tools_within(executor, config, server_start_timeout()).await
 }
 
 /// How long one server may take to connect and list its tools. `npx -y`
 /// can download the server first, so this is generous; nothing waits on it
 /// in the foreground for long (the TUI loads servers in the background).
 pub const SERVER_START_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Env var: seconds one MCP server may take to start, 1 to 600. A headless
+/// run waits for its servers before the first turn, so CI can lower this to
+/// stop one hung server from costing every run a minute.
+pub const SERVER_START_TIMEOUT_ENV: &str = "WHYCODES_MCP_START_TIMEOUT";
+
+/// [`SERVER_START_TIMEOUT`] unless `env` holds a number of seconds in range.
+pub fn start_timeout_from(env: Option<String>) -> Duration {
+    match env.and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(secs) if (1..=600).contains(&secs) => Duration::from_secs(secs),
+        _ => SERVER_START_TIMEOUT,
+    }
+}
+
+/// The start limit for this process: [`SERVER_START_TIMEOUT_ENV`] or the default.
+pub fn server_start_timeout() -> Duration {
+    start_timeout_from(std::env::var(SERVER_START_TIMEOUT_ENV).ok())
+}
 
 async fn register_mcp_tools_within(
     executor: &mut ToolExecutor,
