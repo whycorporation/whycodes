@@ -1162,6 +1162,12 @@ server that answers 401 logs a hint to run `mcp login`; `whycodes mcp logout
 <name>` forgets the token. Servers whose authorization server does not offer
 dynamic client registration still need a header in config.
 
+`whycodes mcp tools [name]` connects to the servers in your global config
+(or the one named) and prints the tools each offers, under the names the
+model sees and with their arguments (`?` marks an optional one). A server
+that does not connect is listed with its error and a hint, and the command
+exits non-zero, so it doubles as a health check.
+
 Layers, each overriding the one above:
 
 1. Built-in defaults
