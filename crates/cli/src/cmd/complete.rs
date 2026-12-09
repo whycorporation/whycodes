@@ -33,6 +33,40 @@ pub(crate) struct AuthProviderValueParser;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SessionIdValueParser;
 
+thread_local! {
+    /// Value lists already read while one completion script is generated;
+    /// `None` outside [`with_value_cache`].
+    static SCRIPT_VALUES: std::cell::RefCell<Option<std::collections::HashMap<&'static str, Vec<String>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `generate` with the value lists read at most once each. A script
+/// generator asks every subcommand for the values of the global flags, and
+/// each answer read config.toml or opened the session database again
+/// (several hundred times for one bash script).
+pub(crate) fn with_value_cache<T>(generate: impl FnOnce() -> T) -> T {
+    SCRIPT_VALUES.with(|cache| *cache.borrow_mut() = Some(Default::default()));
+    let out = generate();
+    SCRIPT_VALUES.with(|cache| *cache.borrow_mut() = None);
+    out
+}
+
+/// `read()`, or the list already read for `key` inside [`with_value_cache`].
+fn once_per_script(key: &'static str, read: fn() -> Vec<String>) -> Vec<String> {
+    let cached =
+        SCRIPT_VALUES.with(|cache| cache.borrow().as_ref().and_then(|m| m.get(key).cloned()));
+    if let Some(values) = cached {
+        return values;
+    }
+    let values = read();
+    SCRIPT_VALUES.with(|cache| {
+        if let Some(map) = cache.borrow_mut().as_mut() {
+            map.insert(key, values.clone());
+        }
+    });
+    values
+}
+
 fn possible_values_from(ids: Vec<String>) -> Box<dyn Iterator<Item = PossibleValue> + 'static> {
     Box::new(ids.into_iter().map(PossibleValue::new))
 }
@@ -50,7 +84,10 @@ impl TypedValueParser for ProviderValueParser {
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
-        Some(possible_values_from(provider_ids()))
+        Some(possible_values_from(once_per_script(
+            "provider_ids",
+            provider_ids,
+        )))
     }
 }
 
@@ -67,7 +104,10 @@ impl TypedValueParser for ModelValueParser {
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
-        Some(possible_values_from(model_ids()))
+        Some(possible_values_from(once_per_script(
+            "model_ids",
+            model_ids,
+        )))
     }
 }
 
@@ -84,7 +124,10 @@ impl TypedValueParser for AuthProviderValueParser {
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
-        Some(possible_values_from(auth_provider_ids()))
+        Some(possible_values_from(once_per_script(
+            "auth_provider_ids",
+            auth_provider_ids,
+        )))
     }
 }
 
@@ -101,7 +144,10 @@ impl TypedValueParser for SessionIdValueParser {
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
-        Some(possible_values_from(session_id_prefixes()))
+        Some(possible_values_from(once_per_script(
+            "session_id_prefixes",
+            session_id_prefixes,
+        )))
     }
 }
 

@@ -74,10 +74,24 @@ impl Drop for IsolatedHome {
 }
 
 pub(crate) fn cmd_completions(shell: clap_complete::Shell) -> anyhow::Result<()> {
+    use std::io::Write;
+    let script = completion_script(shell);
+    Ok(std::io::stdout().write_all(&script)?)
+}
+
+/// The completion script for `shell`, built in memory with each dynamic
+/// value list read once. The bash, zsh and fish generators write thousands
+/// of small pieces (one system call per line on a line-buffered stdout) and
+/// ask for the global flags' values once per subcommand; together that was
+/// about 400 ms for bash on Windows, paid on every shell start that
+/// evaluates the script.
+pub(crate) fn completion_script(shell: clap_complete::Shell) -> Vec<u8> {
     use clap::CommandFactory;
-    let mut cmd = Cli::command();
-    clap_complete::generate(shell, &mut cmd, "whycodes", &mut std::io::stdout());
-    Ok(())
+    let mut script = Vec::new();
+    super::complete::with_value_cache(|| {
+        clap_complete::generate(shell, &mut Cli::command(), "whycodes", &mut script);
+    });
+    script
 }
 
 // ────────────────────────────────────────────────────────────────────────
