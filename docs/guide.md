@@ -1190,6 +1190,15 @@ checkout so you do not have to migrate them: `CLAUDE.md`, `GEMINI.md`,
 is skipped. In a git repo, parent directories up to the repository root are
 included.
 
+A file in a rules directory (`.whycodes/rules`, `.cursor/rules`,
+`.clinerules`, `.github/instructions`) may open with a `---` header. A rule
+that always applies is loaded without its header. A rule scoped to some
+files (`alwaysApply: false`, or `globs` / `applyTo` that do not match
+everything) is not loaded: the prompt names it with its files and
+`description`, and the agent reads it (`read rule://<name>`) when it works
+on a match. A scoped rule costs one line per session instead of its whole
+text.
+
 Provider or model extras belong in markdown next to `config.toml` (or the
 project `.whycodes/` dir). Long prompts stay out of TOML:
 
