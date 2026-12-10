@@ -159,6 +159,13 @@ fn is_windows_absolute(path: &Path) -> bool {
     b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == ':' && (b[2] == '\\' || b[2] == '/')
 }
 
+/// A drive letter and a colon, with or without trailing separators.
+fn is_bare_drive(text: &str) -> bool {
+    let mut chars = text.trim_end_matches(['/', '\\']).chars();
+    let letter = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    letter && chars.next() == Some(':') && chars.next().is_none()
+}
+
 fn as_comparable(path: &Path) -> String {
     let s = path.to_string_lossy().replace('\\', "/");
     let trimmed = s.trim_end_matches('/');
@@ -208,6 +215,12 @@ pub fn classify(raw: &str, project: &Path, home: Option<&Path>) -> PathScope {
 
     // A glob stands for everything under its parent, so `/*` is `/`.
     let expanded = strip_glob_tail(&expanded);
+
+    // `C:` (also what `C:\*` leaves) is drive-relative on Windows and a
+    // plain relative name elsewhere. Either way the command means the drive.
+    if is_bare_drive(&expanded) {
+        return PathScope::Catastrophic;
+    }
 
     let path = PathBuf::from(&expanded);
     let normalized = normalize(&path, project);
@@ -342,6 +355,14 @@ mod tests {
     fn drive_roots_are_catastrophic() {
         assert_eq!(c(r"C:\"), PathScope::Catastrophic);
         assert_eq!(c("D:/"), PathScope::Catastrophic);
+        // A bare drive and a glob over one mean the drive on every host.
+        assert_eq!(c("C:"), PathScope::Catastrophic);
+        assert_eq!(c(r"C:\*"), PathScope::Catastrophic);
+        assert_eq!(c("d:/*"), PathScope::Catastrophic);
+        // A file with a colon in its name is not a drive.
+        assert!(!is_bare_drive("ab:"));
+        assert!(!is_bare_drive("c:notes"));
+        assert!(!is_bare_drive(":"));
     }
 
     #[test]
