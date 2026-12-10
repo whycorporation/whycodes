@@ -355,7 +355,16 @@ pub(super) fn short_session_id(id: &str) -> String {
 
 /// Load a session by exact id, unique prefix, or [`RESUME_LATEST`].
 pub(super) fn try_load_session(want: &str) -> anyhow::Result<Option<Session>> {
-    loaded_session_or_unavailable(with_session_db(|db| resolve_and_load_session(db, want)))
+    try_load_session_in(want, None)
+}
+
+/// [`try_load_session`], with "latest" and `-N` counted in `project` first.
+pub(super) fn try_load_session_in(
+    want: &str,
+    project: Option<&std::path::Path>,
+) -> anyhow::Result<Option<Session>> {
+    let load = |db: &whycodes_storage::db::Database| resolve_and_load_session_in(db, want, project);
+    loaded_session_or_unavailable(with_session_db(load))
 }
 
 fn loaded_session_or_unavailable(
@@ -403,6 +412,31 @@ fn sessions_back(want: &str) -> Option<usize> {
         .checked_sub(1)
 }
 
+/// A project path as one comparable text: separators, a trailing slash, the
+/// Windows verbatim prefix and (on Windows) letter case do not tell two
+/// spellings of one directory apart.
+fn project_key(path: &std::path::Path) -> String {
+    let text = whycodes_core::paths::display_path(path).replace('\\', "/");
+    let text = text.trim_end_matches('/').to_string();
+    #[cfg(windows)]
+    let text = text.to_lowercase();
+    text
+}
+
+/// The sessions of `project` when it has any, else all of them.
+fn in_project_first(
+    rows: Vec<whycodes_storage::models::SessionRow>,
+    project: Option<&std::path::Path>,
+) -> Vec<whycodes_storage::models::SessionRow> {
+    let Some(key) = project.map(project_key) else {
+        return rows;
+    };
+    let mine =
+        |row: &whycodes_storage::models::SessionRow| project_key(row.project_path.as_ref()) == key;
+    let (here, elsewhere): (Vec<_>, Vec<_>) = rows.into_iter().partition(mine);
+    if here.is_empty() { elsewhere } else { here }
+}
+
 /// Resolve `want` against the session table and load the full transcript.
 ///
 /// - [`RESUME_LATEST`] → first row of `list_sessions` (ORDER BY updated_at DESC)
@@ -413,9 +447,22 @@ pub fn resolve_and_load_session(
     db: &whycodes_storage::db::Database,
     want: &str,
 ) -> anyhow::Result<Option<Session>> {
+    resolve_and_load_session_in(db, want, None)
+}
+
+/// [`resolve_and_load_session`] for a session started in `project`:
+/// "latest" and `-N` count that project's sessions when it has any, so
+/// `--continue` resumes the conversation of the directory you are in and
+/// not whichever session was touched last anywhere. A project without
+/// sessions still falls back to all of them. Ids are looked up everywhere.
+pub fn resolve_and_load_session_in(
+    db: &whycodes_storage::db::Database,
+    want: &str,
+    project: Option<&std::path::Path>,
+) -> anyhow::Result<Option<Session>> {
     let latest = want == RESUME_LATEST || want.eq_ignore_ascii_case("latest");
     if let Some(back) = latest.then_some(0).or_else(|| sessions_back(want)) {
-        let list = db.list_sessions()?;
+        let list = in_project_first(db.list_sessions()?, project);
         let Some(row) = list.into_iter().nth(back) else {
             return Ok(None);
         };
