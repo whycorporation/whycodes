@@ -401,6 +401,13 @@ pub enum McpCmd {
     },
     /// Remove an MCP server
     Remove { name: String },
+    /// Connect to the configured servers and list the tools each offers
+    /// (exits non-zero when a server does not connect)
+    #[command(visible_alias = "list-tools")]
+    Tools {
+        /// Only this server
+        name: Option<String>,
+    },
     /// Sign in to a remote MCP server with OAuth (opens a browser)
     Login { name: String },
     /// Forget the OAuth token stored for an MCP server
