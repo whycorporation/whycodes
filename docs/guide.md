@@ -1512,6 +1512,10 @@ literal one that calls a delete (`shutil.rmtree`, `os.remove`,
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:
 
+- A `cd` earlier in the line is followed: `cd ~ && rm -rf .` and
+  `cd / ; rm -rf *` are refused like `rm -rf ~`, and `cd /tmp/work && rm -rf
+  build` prompts. After a `cd` that cannot be followed (`cd $DIR`, `cd -`,
+  `popd`) a relative target is unknown and prompts.
 - Variables assigned earlier in the line are followed: `DIR=/; rm -rf $DIR`,
   `d=~; rm -rf "$d"`, `X=~ rm -rf $X`, `export T=$HOME && rm -rf "$T"` and
   `for d in build ~; do rm -rf $d; done` are refused. A variable whose value
