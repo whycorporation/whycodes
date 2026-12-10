@@ -68,6 +68,20 @@ impl Tool for GitBlameTool {
                 }
             };
 
+            // A revision goes to git as a bare word: one that starts with a
+            // dash would be read as an option (`--contents=<any file>`).
+            if args["revision"]
+                .as_str()
+                .is_some_and(|r| r.starts_with('-'))
+            {
+                return ToolResult {
+                    tool_call_id: String::new(),
+                    content: "'revision' must be a commit, tag or branch, not an option"
+                        .to_string(),
+                    is_error: true,
+                };
+            }
+
             let working_dir = ctx.working_dir.clone();
             crate::blocking::tool(Box::new(move || {
                 let mut cmd = Command::new("git");

@@ -88,7 +88,8 @@ impl GitCommitTool {
     fn run(working_dir: String, message: String, files: Vec<String>, push: bool) -> ToolResult {
         if !files.is_empty() {
             let mut add_cmd = Command::new("git");
-            add_cmd.arg("add");
+            // `--`: a name that starts with a dash is a file, not an option.
+            add_cmd.arg("add").arg("--");
             for f in &files {
                 add_cmd.arg(f);
             }
