@@ -287,6 +287,8 @@ fn assess_segment(
         | "gcloud" | "az" | "helm" | "dropdb" | "redis-cli" | "shutdown" | "reboot" | "halt"
         | "poweroff" => assess_outside_effect(command, &args),
         "cargo" | "npm" | "pnpm" | "yarn" => assess_publish(command, &args),
+        "python" | "python3" | "python2" | "node" | "deno" | "bun" | "ruby" | "perl" | "php"
+        | "lua" => assess_interpreter(command, &args),
         "sh" | "bash" | "zsh" | "fish" => assess_shell_invocation(&args, previous, project, home),
         _ if WINDOWS_DELETES.contains(&windows_name(command).as_str()) => {
             assess_delete(command, &args, project, home)
@@ -846,6 +848,42 @@ fn assess_shell_invocation(
         ));
     }
     piped.worse_of(assess_with_home(&script.text, project, home))
+}
+
+/// Calls that delete files, as scripts handed to an interpreter spell them.
+const DELETE_CALLS: &[&str] = &[
+    "rmtree",
+    "os.remove",
+    "os.rmdir",
+    "removedirs",
+    "unlink",
+    "rmsync",
+    "rmdirsync",
+    "fs.rm",
+    "rm_rf",
+    "rm_r",
+    "file.delete",
+    "remove_dir_all",
+];
+
+/// `python -c "shutil.rmtree(…)"`, `node -e "fs.rmSync(…)"`: the script is
+/// not shell, so its targets cannot be classified. A literal one that
+/// calls a delete is asked about; any other literal script stays safe.
+fn assess_interpreter(command: &str, args: &[&Word]) -> Assessment {
+    let code_flag = |arg: &str| matches!(arg, "-c" | "-e" | "--eval" | "-pe" | "-ne" | "-r");
+    let script = words_after(args, code_flag).and_then(|rest| rest.first().copied());
+    let lower = script
+        .map(|word| word.text.to_ascii_lowercase())
+        .unwrap_or_default();
+    match DELETE_CALLS.iter().find(|call| lower.contains(**call)) {
+        Some(call) => Assessment::at(
+            RiskLevel::Destructive,
+            format!(
+                "`{command}` runs code that deletes files (`{call}`); what it deletes cannot be checked"
+            ),
+        ),
+        None => Assessment::safe(),
+    }
 }
 
 /// The words after the first one `is_flag` accepts, or `None` without it.
@@ -1434,6 +1472,35 @@ mod tests {
             Some(&home()),
         );
         assert_eq!(dotted.level, RiskLevel::Safe);
+    }
+
+    #[test]
+    fn interpreter_one_liners_that_delete_are_asked_about() {
+        for cmd in [
+            r#"python -c "import shutil; shutil.rmtree('/home/user')""#,
+            r#"python3 -c "import os; os.remove('x'); os.rmdir('d')""#,
+            r#"node -e "require('fs').rmSync(process.env.HOME,{recursive:true})""#,
+            r#"perl -e 'unlink glob("~/*")'"#,
+            r#"ruby -e "FileUtils.rm_rf(Dir.home)""#,
+            r#"php -r "unlink('/etc/hosts');""#,
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        let why = reason(r#"node -e "fs.rmSync('x')""#);
+        assert!(
+            why.contains("`node` runs code that deletes files (`rmsync`)"),
+            "{why}"
+        );
+        // Other literal scripts, a script file and a bare interpreter are safe.
+        for cmd in [
+            r#"python -c "print(1)""#,
+            r#"node -e "console.log(process.version)""#,
+            "python scripts/cleanup.py",
+            "python -c",
+            "node",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
+        }
     }
 
     #[test]
