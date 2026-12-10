@@ -828,6 +828,7 @@ async fn load_mcp_connect_fail_does_not_replace_executor() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
@@ -3006,6 +3007,7 @@ for line in sys.stdin:
             env: None,
             cwd: Some(dir.path().to_string_lossy().into_owned()),
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
@@ -4404,6 +4406,7 @@ async fn a_server_that_cannot_start_is_reported_by_the_load() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
