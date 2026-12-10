@@ -1492,6 +1492,10 @@ the machine: `gh … delete`, `aws s3 rm --recursive` / `rb` and any
 `docker compose down -v`, `dropdb`, `redis-cli FLUSHALL`, `cargo yank`,
 `npm unpublish`, `shutdown`, `reboot`.
 
+`find … | xargs rm` is judged by the search roots of the `find`, as
+`find -delete` is: under `/` or the home directory it is refused, outside
+the project it prompts, inside it is `caution`.
+
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:
 

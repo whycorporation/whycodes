@@ -304,6 +304,7 @@ fn assess_segment(
     };
 
     let base = base.worse_of(assess_redirects(segment, project, home));
+    let base = base.worse_of(assess_xargs_delete(segment, previous, project, home));
 
     // Targets we could not resolve make any non-trivial verdict less
     // trustworthy, so escalate rather than assume the benign reading. Capped at
@@ -434,6 +435,50 @@ fn assess_delete(command: &str, args: &[&Word], project: &Path, home: Option<&Pa
             format!("`{command}` is recursive and forced but has no resolvable target"),
         ),
         None => Assessment::safe(),
+    }
+}
+
+/// `… | xargs rm`: the pipe names what is deleted, so `rm` has no target of
+/// its own to check. After `find` it is what the search roots hold, and the
+/// verdict follows them as `find -delete` does. After anything else it is
+/// unknown.
+fn assess_xargs_delete(
+    segment: &Segment,
+    previous: Option<&Segment>,
+    project: &Path,
+    home: Option<&Path>,
+) -> Assessment {
+    let command = segment.command().unwrap_or_default();
+    if !segment.fed_by_xargs() || !matches!(command, "rm" | "rmdir" | "shred") {
+        return Assessment::safe();
+    }
+    let Some(find) = previous.filter(|p| p.command() == Some("find")) else {
+        return Assessment::at(
+            RiskLevel::Caution,
+            format!("`xargs {command}` deletes whatever the pipe names"),
+        );
+    };
+    let roots: Vec<&Word> = find
+        .args()
+        .take_while(|w| !w.text.starts_with('-'))
+        .collect();
+    match worst_target(&roots, project, home) {
+        Some((PathScope::Catastrophic, target)) => Assessment::at(
+            RiskLevel::Catastrophic,
+            format!(
+                "`find | xargs {command}` deletes under {target}, which is a home or system location"
+            ),
+        ),
+        Some((PathScope::Outside, target)) => Assessment::at(
+            RiskLevel::Destructive,
+            format!(
+                "`find | xargs {command}` deletes under {target}, which is outside the project"
+            ),
+        ),
+        _ => Assessment::at(
+            RiskLevel::Caution,
+            format!("`find | xargs {command}` deletes matching files"),
+        ),
     }
 }
 
@@ -1279,6 +1324,31 @@ mod tests {
     fn git_restore_and_mirror_push_are_gated() {
         assert_eq!(level("git restore ."), RiskLevel::Caution);
         assert_eq!(level("git push --mirror"), RiskLevel::Destructive);
+    }
+
+    #[test]
+    fn xargs_deletes_follow_the_find_that_feeds_them() {
+        assert_eq!(
+            level(r#"find / -name "*.tmp" | xargs rm"#),
+            RiskLevel::Catastrophic
+        );
+        assert_eq!(
+            level("find ~ -type f | xargs -n 50 rm -f"),
+            RiskLevel::Catastrophic
+        );
+        let outside = "find /tmp/cache -type f -print0 | xargs -0 rm";
+        assert_eq!(level(outside), RiskLevel::Destructive);
+        assert!(reason(outside).contains("outside the project"));
+        // Inside the project, with or without a root, it is ordinary cleanup.
+        assert_eq!(level("find . -name '*.o' | xargs rm"), RiskLevel::Caution);
+        assert_eq!(level("find -name '*.o' | xargs shred"), RiskLevel::Caution);
+        // Fed by something else, the targets are unknown.
+        let listed = "git ls-files -o | xargs rm";
+        assert_eq!(level(listed), RiskLevel::Caution);
+        assert!(reason(listed).contains("whatever the pipe names"));
+        // `xargs` in front of anything but a delete changes nothing.
+        assert_eq!(level("find / -name '*.rs' | xargs wc -l"), RiskLevel::Safe);
+        assert_eq!(level("find / -name x | rm notes.txt"), RiskLevel::Safe);
     }
 
     #[test]
