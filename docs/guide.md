@@ -1496,6 +1496,14 @@ the machine: `gh … delete`, `aws s3 rm --recursive` / `rb` and any
 `find -delete` is: under `/` or the home directory it is refused, outside
 the project it prompts, inside it is `caution`.
 
+A write to account or system configuration prompts whether it overwrites or
+only appends: a dot entry in the home directory (`~/.ssh/authorized_keys`,
+`~/.bashrc`, `~/.config/…`) or a file under `/etc`, `/usr`, `/bin`,
+`C:\Windows` and the like. That covers redirects (`>`, `>>`) and the files
+`cp`, `install`, `ln`, `tee`, `touch`, `sed -i`, `curl -o`, `wget -O`,
+`tar -C`, `unzip -d` and `rsync` write. Reading those files, and writing
+anywhere else outside the project such as `/tmp`, is unchanged.
+
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:
 

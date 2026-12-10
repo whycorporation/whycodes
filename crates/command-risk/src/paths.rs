@@ -282,6 +282,52 @@ fn strip_glob_tail(path: &str) -> String {
     path.to_string()
 }
 
+/// System directories whose contents configure the machine. Not every
+/// protected prefix: `/var`, `/opt`, `/tmp` and other users' homes hold
+/// data and scratch files that commands write all the time.
+const CONFIG_ROOTS: &[&str] = &[
+    "/etc",
+    "/bin",
+    "/boot",
+    "/lib",
+    "/sbin",
+    "/usr",
+    "/root",
+    "/system",
+    "/library",
+    "c:/windows",
+    "c:/program files",
+    "c:/program files (x86)",
+    "c:/programdata",
+];
+
+/// True when `raw` names account or system configuration: a dot entry
+/// directly in the home directory (`~/.ssh/authorized_keys`, `~/.bashrc`,
+/// `~/.config/…`) or anything under [`CONFIG_ROOTS`]. A write there changes
+/// how the account or the machine behaves after the command is over. Paths
+/// inside the project never count, wherever the project lives.
+pub fn is_config_location(raw: &str, project: &Path, home: Option<&Path>) -> bool {
+    let expanded = expand(raw, home);
+    if has_unresolved_variable(&expanded) {
+        return false;
+    }
+    let normalized = normalize(&PathBuf::from(&expanded), project);
+    let cmp = as_comparable(&normalized).to_ascii_lowercase();
+    let cmp = msys_drive(&cmp).unwrap_or(cmp);
+    let under = |root: &str| {
+        cmp.strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let project_cmp = as_comparable(project).to_ascii_lowercase();
+    if cmp == project_cmp || under(&project_cmp) {
+        return false;
+    }
+    let home_cmp = home.map(|h| as_comparable(h).to_ascii_lowercase());
+    let in_home = home_cmp.and_then(|h| cmp.strip_prefix(&h).map(str::to_string));
+    let dot_entry = in_home.is_some_and(|rest| rest.starts_with("/."));
+    dot_entry || CONFIG_ROOTS.iter().any(|root| cmp == *root || under(root))
+}
+
 /// True when the argument looks like a path rather than a flag.
 pub fn looks_like_path(word: &str) -> bool {
     !word.is_empty() && !word.starts_with('-')

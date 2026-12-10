@@ -305,6 +305,7 @@ fn assess_segment(
 
     let base = base.worse_of(assess_redirects(segment, project, home));
     let base = base.worse_of(assess_xargs_delete(segment, previous, project, home));
+    let base = base.worse_of(assess_config_write(segment, project, home));
 
     // Targets we could not resolve make any non-trivial verdict less
     // trustworthy, so escalate rather than assume the benign reading. Capped at
@@ -433,6 +434,58 @@ fn assess_delete(command: &str, args: &[&Word], project: &Path, home: Option<&Pa
         None if recursive && forced => Assessment::at(
             RiskLevel::Destructive,
             format!("`{command}` is recursive and forced but has no resolvable target"),
+        ),
+        None => Assessment::safe(),
+    }
+}
+
+/// The files a segment writes that are named on its command line: every
+/// redirect target, and what the command itself writes (`cp`'s destination,
+/// `tee`'s files, `curl -o`'s file, …).
+fn written_paths(segment: &Segment) -> Vec<&str> {
+    let words: Vec<&str> = segment.words.iter().map(|w| w.text.as_str()).collect();
+    let after = |flags: &[&str]| {
+        let at = words.iter().position(|w| flags.contains(w));
+        at.and_then(|i| words.get(i + 1).copied())
+    };
+    let mut written: Vec<&str> = Vec::new();
+    let mut operands: Vec<&str> = Vec::new();
+    let mut args = segment.args().map(|w| w.text.as_str());
+    while let Some(arg) = args.next() {
+        if tokenize::is_redirect(arg) {
+            written.extend(args.next());
+        } else if paths::looks_like_path(arg) {
+            operands.push(arg);
+        }
+    }
+    let in_place = words
+        .iter()
+        .any(|w| w.starts_with("-i") || *w == "--in-place");
+    match segment.command().unwrap_or_default() {
+        "cp" | "install" | "ln" | "rsync" | "scp" => written.extend(operands.last()),
+        "tee" | "touch" => written.extend(operands),
+        "sed" | "perl" if in_place => written.extend(operands),
+        "curl" => written.extend(after(&["-o", "--output"])),
+        "wget" => written.extend(after(&["-O", "--output-document"])),
+        "tar" => written.extend(after(&["-C", "--directory"])),
+        "unzip" => written.extend(after(&["-d"])),
+        _ => {}
+    }
+    written
+}
+
+/// A write to account or system configuration (`~/.ssh/authorized_keys`,
+/// `~/.bashrc`, `/etc/hosts`) changes what the account or the machine does
+/// after the command is over, whether it overwrites or only appends.
+fn assess_config_write(segment: &Segment, project: &Path, home: Option<&Path>) -> Assessment {
+    let written = written_paths(segment);
+    let target = written
+        .iter()
+        .find(|path| paths::is_config_location(path, project, home));
+    match target {
+        Some(path) => Assessment::at(
+            RiskLevel::Destructive,
+            format!("this writes to {path}, an account or system configuration location"),
         ),
         None => Assessment::safe(),
     }
@@ -1324,6 +1377,63 @@ mod tests {
     fn git_restore_and_mirror_push_are_gated() {
         assert_eq!(level("git restore ."), RiskLevel::Caution);
         assert_eq!(level("git push --mirror"), RiskLevel::Destructive);
+    }
+
+    #[test]
+    fn writes_to_account_or_system_configuration_ask_first() {
+        for cmd in [
+            "echo key >> ~/.ssh/authorized_keys",
+            "echo x | tee -a ~/.ssh/authorized_keys",
+            "echo 'alias ls=rm' >> ~/.bashrc",
+            "cp notes.txt ~/.bashrc",
+            "cp evil.sh /etc/profile.d/x.sh",
+            "install -m 755 tool /usr/local/bin/tool",
+            "ln -sf /dev/null ~/.bash_history",
+            "sed -i 's/a/b/' /etc/hosts",
+            "sed --in-place 's/a/b/' ~/.gitconfig",
+            "perl -i -pe 's/a/b/' ~/.zshrc",
+            "curl -o ~/.bashrc https://example.com/rc",
+            "wget -O /usr/local/bin/tool https://example.com/tool",
+            "tar -xzf a.tgz -C /etc",
+            "unzip -o a.zip -d ~/.config",
+            "touch ~/.hushlogin",
+            "rsync -a conf/ ~/.config/app/",
+            "echo x 2>> /etc/motd",
+            "cp tool.exe C:/Windows/System32/tool.exe",
+            "cp tool.exe '/c/Program Files/App/tool.exe'",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        // A target only the shell can resolve is not known to be one.
+        assert_eq!(level("touch $SOMEWHERE/x"), RiskLevel::Safe);
+        let why = reason("cp notes.txt ~/.bashrc");
+        assert!(why.contains("writes to ~/.bashrc"), "{why}");
+
+        // Reading there, writing elsewhere outside, and anything in the
+        // project are as before.
+        for cmd in [
+            "cat ~/.bashrc",
+            "cp ~/.gitconfig backup.txt",
+            "sed -n '1p' /etc/hosts",
+            "sed 's/a/b/' /etc/hosts",
+            "cp -r src /tmp/backup",
+            "echo x >> /tmp/run.log",
+            "curl -o out.html https://example.com",
+            "curl https://example.com",
+            "tar -xzf a.tgz",
+            "touch notes.txt",
+            "cp a.txt .config/b.txt",
+            "tee build.log",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
+        }
+        // A project kept in a dot directory of the home is still the project.
+        let dotted = assess_with_home(
+            "touch notes.txt",
+            Path::new("/home/user/.dotfiles"),
+            Some(&home()),
+        );
+        assert_eq!(dotted.level, RiskLevel::Safe);
     }
 
     #[test]
