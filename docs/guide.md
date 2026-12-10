@@ -170,6 +170,7 @@ the doom-loop guard trips.
 whycodes -d ./my-project
 whycodes generate "Explain the error handling in main.rs" -d ./my-project
 whycodes run "Where is the retry logic?" -d ./my-project
+git diff | whycodes generate -        # `-` reads the prompt from stdin
 whycodes --continue                  # this project's last session (any project's when it has none)
 whycodes --resume a1b2c3d4
 whycodes --resume a1b2c3d4 --fork   # branch off; a1b2c3d4 stays as it was

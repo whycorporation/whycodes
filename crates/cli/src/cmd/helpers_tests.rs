@@ -417,3 +417,24 @@ fn completion_scripts_name_the_binary_and_its_commands() {
         assert!(script.contains("generate"), "{shell}");
     }
 }
+
+#[test]
+fn a_dash_prompt_is_read_from_stdin_once() {
+    let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let unread = || -> std::io::Result<String> { panic!("stdin must not be read") };
+
+    // No `-`: the prompts pass through and stdin is left alone.
+    let plain = stdin_prompts(&args(&["a", "b"]), unread).unwrap();
+    assert_eq!(plain, args(&["a", "b"]));
+    assert!(stdin_prompts(&[], unread).unwrap().is_empty());
+
+    let filled = stdin_prompts(&args(&["a", "-"]), || Ok("  from stdin\n".into())).unwrap();
+    assert_eq!(filled, args(&["a", "from stdin"]));
+
+    let twice = stdin_prompts(&args(&["-", "-"]), unread).unwrap_err();
+    assert!(twice.to_string().contains("given once"), "{twice}");
+    let empty = stdin_prompts(&args(&["-"]), || Ok(" \n".into())).unwrap_err();
+    assert!(empty.to_string().contains("stdin was empty"), "{empty}");
+    let broken = stdin_prompts(&args(&["-"]), || Err(std::io::Error::other("closed"))).unwrap_err();
+    assert!(broken.to_string().contains("closed"), "{broken}");
+}

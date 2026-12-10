@@ -59,14 +59,21 @@ pub(crate) async fn dispatch_command(cmd: &Commands, cli: &Cli) -> anyhow::Resul
             max_turns,
             format,
             approve_tools,
-        } => run::cmd_run(cli, prompt.as_deref(), *max_turns, *format, *approve_tools).await,
+        } => {
+            let given: Vec<String> = prompt.iter().cloned().collect();
+            let prompt = helpers::stdin_prompts(&given, helpers::read_stdin)?.pop();
+            run::cmd_run(cli, prompt.as_deref(), *max_turns, *format, *approve_tools).await
+        }
         Commands::Generate {
             prompt,
             max_turns,
             jobs,
             format,
             approve_tools,
-        } => run::cmd_generate(cli, prompt, *max_turns, *jobs, *format, *approve_tools).await,
+        } => {
+            let prompt = helpers::stdin_prompts(prompt, helpers::read_stdin)?;
+            run::cmd_generate(cli, &prompt, *max_turns, *jobs, *format, *approve_tools).await
+        }
         Commands::Acp => acp::cmd_acp(cli).await,
         Commands::Pr { title, base } => {
             github::cmd_pr(cli, title.as_deref(), base.as_deref()).await
