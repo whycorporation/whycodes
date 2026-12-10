@@ -403,3 +403,17 @@ async fn event_drain_ends_on_signal_even_with_a_live_sender_clone() {
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     finish_event_drain(done, drain).await;
 }
+
+#[test]
+fn completion_scripts_name_the_binary_and_its_commands() {
+    for shell in [
+        clap_complete::Shell::Bash,
+        clap_complete::Shell::Zsh,
+        clap_complete::Shell::Fish,
+        clap_complete::Shell::PowerShell,
+    ] {
+        let script = String::from_utf8(completion_script(shell)).unwrap();
+        assert!(script.contains("whycodes"), "{shell}");
+        assert!(script.contains("generate"), "{shell}");
+    }
+}

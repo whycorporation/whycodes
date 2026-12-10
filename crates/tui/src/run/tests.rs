@@ -357,6 +357,15 @@ fn resolve_session_latest_and_prefix() {
         .expect("latest");
     assert_eq!(latest.id, s2.id);
 
+    // `-N` counts back from the latest; past the end, `-0` and a
+    // non-number find nothing.
+    let back = |want: &str| resolve_and_load_session(&db, want).unwrap().map(|s| s.id);
+    assert_eq!(back("-1"), Some(s2.id.clone()));
+    assert_eq!(back("-2"), Some(id1.clone()));
+    assert_eq!(back("-3"), None);
+    assert_eq!(back("-0"), None);
+    assert_eq!(back("-x"), None);
+
     let err = resolve_and_load_session(&db, "").unwrap_err();
     assert!(err.to_string().contains("ambiguous"), "{err}");
 }

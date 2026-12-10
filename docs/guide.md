@@ -68,7 +68,7 @@ Options (global):
   -a, --agent <AGENT>        Agent name to use
   -d, --dir <DIR>            Project directory (defaults to cwd)
   -c, --continue             Resume the most recently updated session
-  -r, --resume <SESSION_ID>  Resume a saved session (full id or unique prefix)
+  -r, --resume <SESSION_ID>  Resume a saved session (full id, unique prefix, or -N)
       --fork                 With -c / -r: continue in a copy, keep the original
       --plain                Line-based stdin REPL instead of the TUI
       --debug                Write debug logs under the data dir
@@ -173,6 +173,7 @@ whycodes run "Where is the retry logic?" -d ./my-project
 whycodes --continue
 whycodes --resume a1b2c3d4
 whycodes --resume a1b2c3d4 --fork   # branch off; a1b2c3d4 stays as it was
+whycodes --resume -2                 # the session before the latest one
 whycodes session search retry loop   # sessions whose messages mention both words
 whycodes session import ./transcript.jsonl --from auto
 whycodes -P openai -m gpt-4o generate "Refactor this module"
@@ -1161,6 +1162,12 @@ expires. An `Authorization` header in config wins over a stored token. A
 server that answers 401 logs a hint to run `mcp login`; `whycodes mcp logout
 <name>` forgets the token. Servers whose authorization server does not offer
 dynamic client registration still need a header in config.
+
+`whycodes mcp tools [name]` connects to the servers in your global config
+(or the one named) and prints the tools each offers, under the names the
+model sees and with their arguments (`?` marks an optional one). A server
+that does not connect is listed with its error and a hint, and the command
+exits non-zero, so it doubles as a health check.
 
 Layers, each overriding the one above:
 

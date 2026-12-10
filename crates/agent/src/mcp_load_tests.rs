@@ -678,3 +678,31 @@ async fn all_connects_waits_for_the_rest() {
     let none = all_connects(McpConnects::default(), None).await;
     assert!(none.failures.is_empty());
 }
+
+#[tokio::test]
+async fn probe_lists_tools_and_reports_the_servers_that_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let echo = write_stdio_script(dir.path(), &stdio_echo_script());
+    let mut missing = stdio_config(dir.path(), &echo);
+    missing.command = Some("whycodes-no-such-mcp-binary".into());
+    let mut config = Config::default();
+    config
+        .mcp_servers
+        .insert("ghost".into(), stdio_config(dir.path(), &echo));
+    config.mcp_servers.insert("absent".into(), missing);
+
+    let probes = probe_mcp_servers(&config, Duration::from_secs(30)).await;
+    let names: Vec<&str> = probes.iter().map(|p| p.server.as_str()).collect();
+    assert_eq!(names, ["absent", "ghost"]);
+    let failure = probes[0].outcome.as_ref().unwrap_err();
+    assert_eq!(failure.server, "absent");
+    assert!(!failure.error.is_empty());
+    let tools = probes[1].outcome.as_ref().unwrap();
+    assert!(tools.iter().any(|t| t.name == "echo"), "{tools:?}");
+    assert_eq!(bound_tool_name("ghost", "echo"), "ghost_echo");
+    assert!(
+        probe_mcp_servers(&Config::default(), Duration::from_secs(1))
+            .await
+            .is_empty()
+    );
+}

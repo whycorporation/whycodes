@@ -81,11 +81,13 @@ pub struct Cli {
     #[arg(short = 'c', long = "continue", global = true)]
     pub continue_session: bool,
 
-    /// Resume a saved session by id (full id or unique prefix)
+    /// Resume a saved session by id (full id or unique prefix), or `-N` for
+    /// the Nth most recent one (`-1` is the latest)
     #[arg(
         short = 'r',
         long = "resume",
         global = true,
+        allow_negative_numbers = true,
         value_name = "SESSION_ID",
         value_parser = SessionIdValueParser,
         hide_possible_values = true
@@ -399,6 +401,13 @@ pub enum McpCmd {
     },
     /// Remove an MCP server
     Remove { name: String },
+    /// Connect to the configured servers and list the tools each offers
+    /// (exits non-zero when a server does not connect)
+    #[command(visible_alias = "list-tools")]
+    Tools {
+        /// Only this server
+        name: Option<String>,
+    },
     /// Sign in to a remote MCP server with OAuth (opens a browser)
     Login { name: String },
     /// Forget the OAuth token stored for an MCP server
