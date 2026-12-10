@@ -1199,6 +1199,12 @@ a path, redirects or runs `git` is now read from the new directory. That
 is the work the rule exists to do, and the case is 40× under the 1 ms
 budget its benchmark states.
 
+The same session, release build on Windows (`scripts/bench_startup.py
+--runs 20`): `--version` 7.8 ms median / 9.5 ms p95, `--help` 8.3 ms,
+`config show` 19.9 ms. The binary is 29.70 MB against 30.11 MB for
+v0.6.41 built on the same machine: the stricter rules cost no size, and
+dropping four unused dependencies (#571) gave 0.4 MB back.
+
 ## Time to first frame, and idle redraws
 
 Added 2026-07-31. These are the two numbers a process-level benchmark cannot
