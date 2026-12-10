@@ -104,6 +104,7 @@ mod tests {
                 env: None,
                 cwd: None,
                 url: None,
+                headers_helper: None,
                 headers: None,
             },
         )

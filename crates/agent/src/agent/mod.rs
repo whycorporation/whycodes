@@ -1203,7 +1203,7 @@ impl Agent {
         &mut self,
         config: &whycodes_config::Config,
     ) -> impl std::future::Future<Output = McpLoad> + Send + 'static {
-        self.begin_mcp_load_within(config, crate::mcp_load::SERVER_START_TIMEOUT)
+        self.begin_mcp_load_within(config, crate::mcp_load::server_start_timeout())
     }
 
     /// [`Self::begin_mcp_load`] that waits at most `fast` for the servers:
@@ -1215,7 +1215,7 @@ impl Agent {
         config: &whycodes_config::Config,
         fast: std::time::Duration,
     ) -> impl std::future::Future<Output = McpLoad> + Send + 'static {
-        self.begin_mcp_load_staged(config, crate::mcp_load::SERVER_START_TIMEOUT, fast)
+        self.begin_mcp_load_staged(config, crate::mcp_load::server_start_timeout(), fast)
     }
 
     /// [`Self::begin_mcp_load_within`] with the per-server `limit` (tests).

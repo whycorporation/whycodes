@@ -728,6 +728,7 @@ fn mcp_http_type_requires_url() {
         env: None,
         cwd: None,
         url: None,
+        headers_helper: None,
         headers: None,
     };
     assert!(s.resolved_transport().is_err());
@@ -742,6 +743,7 @@ fn mcp_stdio_type_requires_command() {
         env: None,
         cwd: None,
         url: Some("https://x".into()),
+        headers_helper: None,
         headers: None,
     };
     assert!(s.resolved_transport().is_err());
@@ -757,6 +759,7 @@ fn mcp_without_command_or_url_is_error() {
         env: None,
         cwd: None,
         url: None,
+        headers_helper: None,
         headers: None,
     };
     assert!(s.resolved_transport().is_err());
@@ -1163,6 +1166,7 @@ fn merge_with_mcp_permission_commands() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );

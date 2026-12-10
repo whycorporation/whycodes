@@ -8,6 +8,7 @@ fn server(transport: McpTransportKind) -> McpServerConfig {
         env: None,
         cwd: None,
         url: None,
+        headers_helper: None,
         headers: None,
     }
 }
@@ -46,6 +47,7 @@ async fn neither_command_nor_url_errors() {
         env: None,
         cwd: None,
         url: None,
+        headers_helper: None,
         headers: None,
     };
     let err = err_of(connect_mcp_server(&s).await);
@@ -70,6 +72,7 @@ fn resolved_transport_auto_for_url_only() {
         env: None,
         cwd: None,
         url: Some("https://mcp.example.com".into()),
+        headers_helper: None,
         headers: None,
     };
     assert_eq!(s.resolved_transport().unwrap(), McpTransportKind::Auto);
@@ -89,6 +92,7 @@ async fn register_failing_stdio_command_returns_zero() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
@@ -105,6 +109,7 @@ async fn connect_stdio_missing_binary_errors() {
         env: None,
         cwd: None,
         url: None,
+        headers_helper: None,
         headers: None,
     };
     let err = err_of(connect_mcp_server(&s).await);
@@ -124,6 +129,7 @@ async fn register_failing_url_logs_url_detail() {
             env: None,
             cwd: None,
             url: Some("http://127.0.0.1:1".into()),
+            headers_helper: None,
             headers: None,
         },
     );
@@ -145,6 +151,7 @@ async fn connect_http_sse_auto_with_bad_url_errors() {
             env: None,
             cwd: None,
             url: Some("http://127.0.0.1:1".into()),
+            headers_helper: None,
             headers: Some(std::collections::HashMap::from([(
                 "X-Test".into(),
                 "1".into(),
@@ -322,6 +329,7 @@ fn stdio_config(dir: &std::path::Path, script: &std::path::Path) -> McpServerCon
         env: None,
         cwd: Some(dir.to_string_lossy().into_owned()),
         url: None,
+        headers_helper: None,
         headers: None,
     }
 }
@@ -483,6 +491,7 @@ async fn register_unresolved_transport_logs_err_detail() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
@@ -532,6 +541,7 @@ fn remote(headers: Option<HashMap<String, String>>) -> McpServerConfig {
         env: None,
         cwd: None,
         url: Some("https://mcp.example.com/mcp".into()),
+        headers_helper: None,
         headers,
     }
 }
@@ -704,5 +714,123 @@ async fn probe_lists_tools_and_reports_the_servers_that_fail() {
         probe_mcp_servers(&Config::default(), Duration::from_secs(1))
             .await
             .is_empty()
+    );
+}
+
+#[test]
+fn start_timeout_takes_seconds_in_range_from_the_environment() {
+    let from = |v: &str| start_timeout_from(Some(v.to_string()));
+    assert_eq!(start_timeout_from(None), SERVER_START_TIMEOUT);
+    assert_eq!(from(" 5 "), Duration::from_secs(5));
+    assert_eq!(from("600"), Duration::from_secs(600));
+    for ignored in ["0", "601", "-3", "soon", ""] {
+        assert_eq!(from(ignored), SERVER_START_TIMEOUT, "{ignored:?}");
+    }
+    assert_eq!(server_start_timeout(), SERVER_START_TIMEOUT);
+}
+
+/// Host-shell commands for the `headers_helper` tests: one that prints two
+/// headers (the second from the server-name variable), and one that outlives
+/// a short limit.
+#[cfg(windows)]
+const HELPER_PRINTS: &str = "echo X-Token: abc& echo AUTHORIZATION: Bearer %WHYCODES_MCP_SERVER%";
+#[cfg(not(windows))]
+const HELPER_PRINTS: &str =
+    "echo 'X-Token: abc'; echo \"AUTHORIZATION: Bearer $WHYCODES_MCP_SERVER\"";
+#[cfg(windows)]
+const HELPER_SLOW: &str = "ping -n 6 127.0.0.1 >nul";
+#[cfg(not(windows))]
+const HELPER_SLOW: &str = "sleep 5";
+
+fn remote_with_helper(command: &str) -> McpServerConfig {
+    let mut server = remote(Some(HashMap::from([
+        ("authorization".to_string(), "Bearer stale".to_string()),
+        ("X-Keep".to_string(), "1".to_string()),
+    ])));
+    server.headers_helper = Some(command.to_string());
+    server
+}
+
+#[test]
+fn helper_output_is_json_or_name_value_lines() {
+    let json = parse_helper_headers(r#" {"Authorization": "Bearer t", "X-Org": "acme"} "#).unwrap();
+    assert_eq!(json["Authorization"], "Bearer t");
+    assert_eq!(json["X-Org"], "acme");
+    let lines = parse_helper_headers("Authorization: Bearer a:b\n\n  X-Org :acme  \n").unwrap();
+    assert_eq!(lines["Authorization"], "Bearer a:b");
+    assert_eq!(lines["X-Org"], "acme");
+
+    // Errors name the problem and never the output, which holds credentials.
+    for (printed, problem) in [
+        ("  \n", "printed no headers"),
+        (r#"{"Authorization": 5}"#, "not an object of strings"),
+        ("secret-token-without-a-name", "not `Name: value`"),
+        (": secret-value", "not `Name: value`"),
+    ] {
+        let err = parse_helper_headers(printed).unwrap_err().to_string();
+        assert!(err.contains(problem), "{printed:?}: {err}");
+        assert!(!err.contains("secret"), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn a_headers_helper_adds_and_replaces_headers_on_remote_servers() {
+    // No helper, and a helper on a stdio server: nothing runs.
+    let plain = with_helper_headers("docs", remote(None)).await.unwrap();
+    assert!(plain.headers.is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let mut stdio = stdio_config(dir.path(), &dir.path().join("server.py"));
+    stdio.headers_helper = Some("exit 9".into());
+    assert!(
+        with_helper_headers("local", stdio)
+            .await
+            .unwrap()
+            .headers
+            .is_none()
+    );
+
+    let ready = with_helper_headers("docs", remote_with_helper(HELPER_PRINTS))
+        .await
+        .unwrap();
+    let headers = ready.headers.unwrap();
+    assert_eq!(headers["X-Token"], "abc");
+    assert_eq!(headers["X-Keep"], "1");
+    // The helper's value wins over the configured one, whatever the case.
+    assert_eq!(headers["AUTHORIZATION"], "Bearer docs");
+    assert!(!headers.contains_key("authorization"));
+
+    let failed = with_helper_headers("docs", remote_with_helper("exit 3"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(failed.contains("headers_helper failed"), "{failed}");
+    let limit = Duration::from_millis(300);
+    let slow = with_helper_headers_within("docs", remote_with_helper(HELPER_SLOW), limit)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(slow.contains("gave no answer within 0.3 s"), "{slow}");
+}
+
+#[tokio::test]
+async fn a_failing_headers_helper_fails_that_server_with_a_hint() {
+    let mut config = Config::default();
+    config
+        .mcp_servers
+        .insert("broken".into(), remote_with_helper("exit 3"));
+    // A helper that works: the connect goes on (and fails at this address).
+    let mut unreachable = remote_with_helper(HELPER_PRINTS);
+    unreachable.url = Some("http://127.0.0.1:1/mcp".into());
+    config.mcp_servers.insert("unreachable".into(), unreachable);
+
+    let probes = probe_mcp_servers(&config, Duration::from_secs(20)).await;
+    let broken = probes[0].outcome.as_ref().unwrap_err();
+    assert_eq!(broken.server, "broken");
+    assert!(broken.error.contains("headers_helper failed"), "{broken:?}");
+    assert!(broken.hint.contains("in a terminal"), "{broken:?}");
+    let unreachable = probes[1].outcome.as_ref().unwrap_err();
+    assert!(
+        !unreachable.error.contains("headers_helper"),
+        "{unreachable:?}"
     );
 }

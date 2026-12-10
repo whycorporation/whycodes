@@ -77,7 +77,8 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub plain: bool,
 
-    /// Continue the most recently updated saved session
+    /// Continue this project's most recently updated saved session (any
+    /// project's when this one has none)
     #[arg(short = 'c', long = "continue", global = true)]
     pub continue_session: bool,
 
@@ -139,7 +140,8 @@ pub enum Commands {
     /// Start an interactive session (default)
     #[command(name = "run")]
     Run {
-        /// Optional initial prompt (with --format json|stream-json this is one-shot CI mode)
+        /// Optional initial prompt (with --format json|stream-json this is one-shot CI mode);
+        /// `-` reads it from stdin
         prompt: Option<String>,
 
         /// Maximum agentic turns (headless only; ignored in the TUI)
@@ -163,7 +165,8 @@ pub enum Commands {
 
     /// Generate code from a prompt (non-interactive)
     Generate {
-        /// The prompt(s) to generate code for; multiple prompts run with -j
+        /// The prompt(s) to generate code for; multiple prompts run with -j.
+        /// `-` reads one from stdin
         #[arg(required = true)]
         prompt: Vec<String>,
 

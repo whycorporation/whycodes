@@ -1006,3 +1006,17 @@ fn test_plain_repl_ollama_prompt_without_server() {
     let o = child.wait_with_output().expect("wait");
     assert_ok(&["--plain ollama"], &o);
 }
+
+/// `generate -` takes its prompt from stdin; an empty stdin is an error
+/// before any provider is contacted.
+#[test]
+fn generate_dash_reads_the_prompt_from_stdin() {
+    let o = Command::new(env!("CARGO_BIN_EXE_whycodes"))
+        .args(["generate", "-"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("spawn whycodes");
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("stdin was empty"), "stderr: {err}");
+}
