@@ -55,6 +55,13 @@ impl Segment {
             .any(|w| matches!(program_name(&w.text), "sudo" | "doas"))
     }
 
+    /// True when `xargs` hands the command its arguments from a pipe.
+    pub fn fed_by_xargs(&self) -> bool {
+        let end = self.command_index().unwrap_or(self.words.len());
+        let wrappers = &self.words[..end];
+        wrappers.iter().any(|w| program_name(&w.text) == "xargs")
+    }
+
     /// Index of the command word: `nice -n 5 timeout 10 /bin/rm -rf ~` runs
     /// `rm`. A wrapper's options are skipped, with the value of each one in
     /// its list that takes a value (`sudo -u root`), and then its leading
