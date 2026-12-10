@@ -1188,7 +1188,8 @@ fn drain_turn_events_coalesces_deltas() {
 fn helpers_tui_available_summary_share_and_diff() {
     let _home = isolate_home();
     let _ = tui_available();
-    print_session_summary("coverage-summary");
+    print_session_summary("coverage-summary", true);
+    print_session_summary("coverage-summary", false);
     assert!(!share_server_up(1), "port 1 should be closed");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -7015,7 +7016,8 @@ fn tui_writer_write_flush_and_summary() {
         let _ = w.write(b"");
         let _ = w.flush();
     }
-    print_session_summary("coverage-summary");
+    print_session_summary("coverage-summary", true);
+    print_session_summary("coverage-summary", false);
     let _ = tui_available();
     let _ = open_tui_writer();
     let mut fail = TuiWriter::Fail;
