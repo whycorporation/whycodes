@@ -691,6 +691,11 @@ pub struct McpServerConfig {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<HashMap<String, String>>,
+    /// Command line run before each connect to a remote server; the headers
+    /// it prints (`Name: value` lines, or one JSON object) are sent too and
+    /// win over `headers`. For tokens that expire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers_helper: Option<String>,
 }
 
 impl McpServerConfig {
@@ -2279,6 +2284,7 @@ mod tests {
             env: None,
             cwd: None,
             url: url.map(str::to_string),
+            headers_helper: None,
             headers: None,
         }
     }

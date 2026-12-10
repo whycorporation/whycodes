@@ -1255,6 +1255,7 @@ fn refresh_sidebar_and_dashboard() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
@@ -11380,6 +11381,7 @@ async fn mcp_slash_lists_servers_and_runs_prompts() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );

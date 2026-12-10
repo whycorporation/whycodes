@@ -45,6 +45,7 @@ fn print_helpers_do_not_panic() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -80,6 +81,7 @@ fn prompt_item_selection_keeps_and_skips() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -142,6 +144,7 @@ fn prompt_item_selection_empty_line_keeps() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -160,6 +163,7 @@ fn sample_mcp() -> whycodes_config::McpServerConfig {
         env: None,
         cwd: None,
         url: None,
+        headers_helper: None,
         headers: None,
     }
 }
