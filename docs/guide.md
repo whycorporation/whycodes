@@ -1486,6 +1486,12 @@ A command handed to a Windows shell is read like one handed to `sh -c`:
 command cannot be read and prompts. `Format-Volume`, `Clear-Disk`,
 `Initialize-Disk` and `Remove-Partition` are `catastrophic`.
 
+The same level covers deletes in a cloud or on a registry, and stopping
+the machine: `gh … delete`, `aws s3 rm --recursive` / `rb` and any
+`delete-*` / `terminate-*` call, `gcloud` / `az … delete`, `helm uninstall`,
+`docker compose down -v`, `dropdb`, `redis-cli FLUSHALL`, `cargo yank`,
+`npm unpublish`, `shutdown`, `reboot`.
+
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:
 
