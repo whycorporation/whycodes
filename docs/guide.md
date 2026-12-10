@@ -1461,6 +1461,13 @@ bash_risk_threshold = "destructive"   # caution | destructive | off
 The threshold is the lowest level that prompts. Default is `destructive`:
 `caution` would prompt on ordinary cleanup like `rm -rf target`.
 
+`destructive` also covers commands whose effect lands outside the machine's
+project and cannot be taken back: `git push --force` (any `--force…` flag
+or a `+refspec`), `git push --delete`, `kubectl delete`, `terraform destroy`,
+`docker system prune`, `docker volume rm`, `crontab -r`, `kill -9 -1`, and
+`cargo publish` / `npm publish` without `--dry-run`. `git stash clear`,
+`git branch -D` and `git reflog expire` are `caution`.
+
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:
 

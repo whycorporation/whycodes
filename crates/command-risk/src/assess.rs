@@ -282,6 +282,11 @@ fn assess_segment(
         "chmod" | "chown" => assess_permission_change(command, &args, project, home),
         "mv" => assess_move(&args, project, home),
         "git" => assess_git(&args),
+        "kill" => assess_kill(&args),
+        "kubectl" | "terraform" | "tofu" | "docker" | "podman" | "crontab" => {
+            assess_outside_effect(command, &args)
+        }
+        "cargo" | "npm" | "pnpm" | "yarn" => assess_publish(command, &args),
         "sh" | "bash" | "zsh" | "fish" => assess_shell_invocation(&args, previous, project, home),
         "eval" => assess_eval(&args, project, home),
         _ => Assessment::safe(),
@@ -511,9 +516,25 @@ fn assess_git(args: &[&Word]) -> Assessment {
             RiskLevel::Caution,
             format!("`git {sub} .` discards uncommitted changes"),
         ),
-        "push" if has("--force") || has("-f") || has("--mirror") => Assessment::at(
+        "push" if words.iter().any(|w| forces_push(w)) => Assessment::at(
             RiskLevel::Destructive,
             "`git push --force` rewrites history on the remote",
+        ),
+        "push" if words.iter().any(|w| deletes_remote_ref(w)) => Assessment::at(
+            RiskLevel::Destructive,
+            "`git push --delete` removes a branch or tag from the remote",
+        ),
+        "stash" if has("clear") || has("drop") => Assessment::at(
+            RiskLevel::Caution,
+            "`git stash clear` / `drop` throws stashed changes away",
+        ),
+        "branch" if has("-D") => Assessment::at(
+            RiskLevel::Caution,
+            "`git branch -D` deletes a branch even when it is not merged",
+        ),
+        "reflog" if has("expire") || has("delete") => Assessment::at(
+            RiskLevel::Caution,
+            "`git reflog expire` removes the record that lost commits are recovered from",
         ),
         "filter-branch" => Assessment::at(
             RiskLevel::Destructive,
@@ -521,6 +542,79 @@ fn assess_git(args: &[&Word]) -> Assessment {
         ),
         _ => Assessment::safe(),
     }
+}
+
+/// A `git push` argument that overwrites the remote's history: `--force`,
+/// `--force-with-lease`, `-f`, `--mirror` or a `+refspec`.
+fn forces_push(arg: &str) -> bool {
+    arg.starts_with("--force") || arg == "-f" || arg == "--mirror" || is_refspec(arg, '+')
+}
+
+/// A `git push` argument that removes a ref on the remote: `--delete`, `-d`
+/// or a `:refspec`.
+fn deletes_remote_ref(arg: &str) -> bool {
+    arg == "--delete" || arg == "-d" || is_refspec(arg, ':')
+}
+
+/// `+main` or `:main`: the marker and at least one more character.
+fn is_refspec(arg: &str, marker: char) -> bool {
+    arg.strip_prefix(marker)
+        .is_some_and(|rest| !rest.is_empty())
+}
+
+/// `kill -9 -1` signals every process the user may signal. A `-1` in first
+/// place is a signal number (`kill -1 <pid>`); anywhere after it is the pid.
+fn assess_kill(args: &[&Word]) -> Assessment {
+    if args.iter().skip(1).any(|w| w.text == "-1") {
+        return Assessment::at(
+            RiskLevel::Destructive,
+            "`kill` with pid -1 signals every process you own",
+        );
+    }
+    Assessment::safe()
+}
+
+/// The words of `args` that are not flags, in order.
+fn plain_words<'a>(args: &'a [&'a Word]) -> Vec<&'a str> {
+    let words = args.iter().map(|w| w.text.as_str());
+    words.filter(|w| !w.starts_with(['-', '+'])).collect()
+}
+
+/// Commands whose effect lands outside the project and cannot be taken
+/// back: cluster and infrastructure deletes, container data, the crontab.
+fn assess_outside_effect(command: &str, args: &[&Word]) -> Assessment {
+    let words = plain_words(args);
+    let has = |word: &str| words.contains(&word);
+    let pair = |a: &str, b: &str| words.windows(2).any(|w| w == [a, b]);
+    let flag = |f: &str| args.iter().any(|w| w.text == f);
+    let what = match command {
+        "kubectl" if has("delete") => "`kubectl delete` removes cluster resources",
+        "terraform" | "tofu" if has("destroy") || flag("-destroy") => {
+            "`terraform destroy` tears down the infrastructure it manages"
+        }
+        "docker" | "podman" if pair("system", "prune") => {
+            "`docker system prune` deletes stopped containers, unused images and networks"
+        }
+        "docker" | "podman" if pair("volume", "rm") || pair("volume", "prune") => {
+            "`docker volume rm` / `prune` deletes volumes and the data in them"
+        }
+        "crontab" if has_flag(args, &['r'], &[]) => "`crontab -r` removes every scheduled job",
+        _ => return Assessment::safe(),
+    };
+    Assessment::at(RiskLevel::Destructive, what)
+}
+
+/// `cargo publish` / `npm publish`: a published version cannot be replaced.
+/// `--dry-run` (cargo also `-n`) publishes nothing.
+fn assess_publish(command: &str, args: &[&Word]) -> Assessment {
+    let dry_run = args.iter().any(|w| w.text == "--dry-run" || w.text == "-n");
+    if plain_words(args).first() != Some(&"publish") || dry_run {
+        return Assessment::safe();
+    }
+    Assessment::at(
+        RiskLevel::Destructive,
+        format!("`{command} publish` uploads a release that cannot be replaced"),
+    )
 }
 
 /// `curl … | sh` runs code nobody has read.
@@ -1063,6 +1157,105 @@ mod tests {
         assert_eq!(level("bash -c"), RiskLevel::Safe);
         assert_eq!(level("eval"), RiskLevel::Safe);
         assert_eq!(level("fish -c 'ls'"), RiskLevel::Safe);
+    }
+
+    #[test]
+    fn rewriting_or_deleting_on_the_remote_is_destructive() {
+        for cmd in [
+            "git push --force-with-lease",
+            "git push --force-if-includes origin main",
+            "git push origin +main",
+            "git push origin --delete feature",
+            "git push -d origin feature",
+            "git push origin :feature",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        assert!(reason("git push origin :feature").contains("removes a branch"));
+        // A bare `+` or `:` is not a refspec, and a plain push stays safe.
+        assert_eq!(level("git push origin main"), RiskLevel::Safe);
+        assert_eq!(level("git push origin + :"), RiskLevel::Safe);
+    }
+
+    #[test]
+    fn losing_stashes_branches_and_the_reflog_is_caution() {
+        for cmd in [
+            "git stash clear",
+            "git stash drop stash@{0}",
+            "git branch -D feature",
+            "git reflog expire --expire=now --all",
+            "git reflog delete HEAD@{2}",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Caution, "{cmd}");
+        }
+        for cmd in [
+            "git stash",
+            "git stash pop",
+            "git branch -d merged",
+            "git reflog",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn signalling_every_process_is_destructive() {
+        assert_eq!(level("kill -9 -1"), RiskLevel::Destructive);
+        assert_eq!(level("kill -- -1"), RiskLevel::Destructive);
+        assert!(reason("kill -s KILL -1").contains("every process"));
+        // `-1` first is SIGHUP for the pid that follows.
+        assert_eq!(level("kill -1 4242"), RiskLevel::Safe);
+        assert_eq!(level("kill 4242"), RiskLevel::Safe);
+    }
+
+    #[test]
+    fn deletes_outside_the_project_are_destructive() {
+        for cmd in [
+            "kubectl delete ns staging",
+            "kubectl -n prod delete pod web-1",
+            "terraform destroy -auto-approve",
+            "tofu apply -destroy",
+            "docker system prune -af",
+            "podman volume rm data",
+            "docker volume prune",
+            "crontab -r",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        assert!(reason("kubectl delete ns x").contains("cluster resources"));
+        for cmd in [
+            "kubectl get pods",
+            "terraform plan",
+            "docker ps",
+            "docker volume ls",
+            "docker image prune",
+            "crontab -l",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn publishing_a_release_is_destructive_unless_it_is_a_dry_run() {
+        for cmd in [
+            "cargo publish",
+            "cargo +stable publish -p core",
+            "npm publish --access public",
+            "pnpm publish",
+            "yarn publish",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        assert!(reason("npm publish").contains("`npm publish`"));
+        for cmd in [
+            "cargo publish --dry-run",
+            "cargo publish -n",
+            "cargo test publish",
+            "npm run build",
+            "cargo build",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
+        }
     }
 
     #[test]
