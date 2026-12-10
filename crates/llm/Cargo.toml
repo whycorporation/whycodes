@@ -17,7 +17,6 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 thiserror.workspace = true
 anyhow.workspace = true
 reqwest.workspace = true
-reqwest-eventsource.workspace = true
 futures.workspace = true
 tracing.workspace = true
 async-stream.workspace = true
