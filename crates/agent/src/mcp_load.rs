@@ -112,6 +112,37 @@ async fn register_mcp_tools_within(
     (count, connects.handles(), connects.failures)
 }
 
+/// One configured server as `whycodes mcp tools` reports it: the tools it
+/// listed, or why it did not connect.
+#[derive(Debug)]
+pub struct McpProbe {
+    pub server: String,
+    pub outcome: Result<Vec<McpTool>, McpFailure>,
+}
+
+/// Connect every server in `config`, list its tools and disconnect. Servers
+/// start at once and each gets `limit`; the result is sorted by name.
+pub async fn probe_mcp_servers(config: &Config, limit: Duration) -> Vec<McpProbe> {
+    let (first, rest) = connect_servers(config, limit, limit + WINDOW_MARGIN).await;
+    let all = all_connects(first, rest).await;
+    let listed = all.connected.into_iter().map(|c| McpProbe {
+        server: c.name,
+        outcome: Ok(c.tools),
+    });
+    let failed = all.failures.into_iter().map(|f| McpProbe {
+        server: f.server.clone(),
+        outcome: Err(f),
+    });
+    let mut probes: Vec<McpProbe> = listed.chain(failed).collect();
+    probes.sort_by(|a, b| a.server.cmp(&b.server));
+    probes
+}
+
+/// The name a server's tool is offered to the model under.
+pub fn bound_tool_name(server: &str, tool: &str) -> String {
+    bridge_tool_name(server, tool)
+}
+
 /// Room past the per-server limit before a whole-load window closes.
 const WINDOW_MARGIN: Duration = Duration::from_secs(1);
 

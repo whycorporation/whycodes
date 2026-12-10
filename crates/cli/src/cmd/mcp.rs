@@ -138,6 +138,65 @@ pub(crate) fn mcp_logout_line(name: &str, removed: bool) -> String {
     }
 }
 
+/// One tool as `whycodes mcp tools` prints it: the name the model sees, its
+/// arguments (`?` marks an optional one) and the first description line.
+pub(crate) fn mcp_tool_line(server: &str, tool: &whycodes_mcp::McpTool) -> String {
+    let schema = &tool.input_schema;
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .map(|names| names.iter().filter_map(|n| n.as_str()).collect())
+        .unwrap_or_default();
+    let args: Vec<String> = schema["properties"]
+        .as_object()
+        .map(|props| props.keys().map(|k| arg_label(k, &required)).collect())
+        .unwrap_or_default();
+    let name = whycodes_agent::mcp_load::bound_tool_name(server, &tool.name);
+    let about = tool.description.as_deref().unwrap_or("");
+    let about = about.lines().next().unwrap_or("").trim();
+    format!("  {name}({})  {about}", args.join(", "))
+        .trim_end()
+        .to_string()
+}
+
+fn arg_label(name: &str, required: &[&str]) -> String {
+    if required.contains(&name) {
+        name.to_string()
+    } else {
+        format!("{name}?")
+    }
+}
+
+/// The lines for one probed server: its tools, or the error and what to do.
+pub(crate) fn mcp_probe_lines(probe: &whycodes_agent::mcp_load::McpProbe) -> Vec<String> {
+    match &probe.outcome {
+        Ok(tools) => {
+            let mut lines = vec![format!("{} ({} tools)", probe.server.bold(), tools.len())];
+            lines.extend(tools.iter().map(|t| mcp_tool_line(&probe.server, t)));
+            lines
+        }
+        Err(failure) => {
+            let mut lines = vec![format!("{} {}", probe.server.bold(), failure.error.red())];
+            if !failure.hint.is_empty() {
+                lines.push(format!("  {}", failure.hint));
+            }
+            lines
+        }
+    }
+}
+
+/// `config` with only the server called `name`, or an error naming the
+/// servers that exist.
+pub(crate) fn only_mcp_server(mut config: Config, name: Option<&str>) -> anyhow::Result<Config> {
+    let Some(name) = name else {
+        return Ok(config);
+    };
+    if !config.mcp_servers.contains_key(name) {
+        anyhow::bail!("{}", mcp_not_found_line(name));
+    }
+    config.mcp_servers.retain(|n, _| n == name);
+    Ok(config)
+}
+
 fn open_login_url(url: &str) {
     println!("  {url}");
     if let Err(e) = whycodes_auth::flow::open_browser(url) {
@@ -269,6 +328,21 @@ pub(crate) async fn cmd_mcp(cmd: &McpCmd) -> anyhow::Result<()> {
         McpCmd::Logout { name } => {
             let removed = whycodes_mcp::oauth::logout(name, &whycodes_core::paths::data_dir())?;
             println!("{}", mcp_logout_line(name, removed));
+        }
+        McpCmd::Tools { name } => {
+            let config = only_mcp_server(config, name.as_deref())?;
+            if config.mcp_servers.is_empty() {
+                mcp_empty_lines().iter().for_each(|line| println!("{line}"));
+                return Ok(());
+            }
+            let limit = whycodes_agent::mcp_load::SERVER_START_TIMEOUT;
+            let probes = whycodes_agent::mcp_load::probe_mcp_servers(&config, limit).await;
+            let lines = probes.iter().flat_map(mcp_probe_lines);
+            lines.for_each(|line| println!("{line}"));
+            let failed = probes.iter().filter(|p| p.outcome.is_err()).count();
+            if failed > 0 {
+                anyhow::bail!("{failed} MCP server(s) did not connect");
+            }
         }
         McpCmd::Remove { name } => {
             if config.mcp_servers.remove(name).is_some() {

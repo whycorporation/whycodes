@@ -284,3 +284,85 @@ fn args_keep_quoted_parts_together() {
         ["open", "unclosed rest"]
     );
 }
+
+#[test]
+fn tool_lines_show_the_bound_name_and_arguments() {
+    let tool = |schema: serde_json::Value, description: Option<&str>| whycodes_mcp::McpTool {
+        name: "search".into(),
+        description: description.map(str::to_string),
+        input_schema: schema,
+    };
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"query": {}, "limit": {}},
+        "required": ["query"],
+    });
+    let line = mcp_tool_line("docs", &tool(schema, Some("Find pages\nSecond line")));
+    assert!(line.contains("docs_search("), "{line}");
+    assert!(line.contains("query") && line.contains("limit?"), "{line}");
+    assert!(!line.contains("query?"), "{line}");
+    assert!(line.ends_with("Find pages"), "{line}");
+    // No schema and no description: just the name, no trailing spaces.
+    let bare = mcp_tool_line("docs", &tool(serde_json::Value::Null, None));
+    assert_eq!(bare, "  docs_search()");
+}
+
+#[test]
+fn probe_lines_cover_tools_and_failures() {
+    use whycodes_agent::mcp_load::{McpFailure, McpProbe};
+    let listed = McpProbe {
+        server: "docs".into(),
+        outcome: Ok(vec![whycodes_mcp::McpTool {
+            name: "search".into(),
+            description: None,
+            input_schema: serde_json::json!({}),
+        }]),
+    };
+    let lines = mcp_probe_lines(&listed);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("docs") && lines[0].contains("1 tools"));
+    let failure = |hint: &str| McpProbe {
+        server: "stuck".into(),
+        outcome: Err(McpFailure {
+            server: "stuck".into(),
+            error: "no answer within 60 s".into(),
+            hint: hint.into(),
+        }),
+    };
+    let lines = mcp_probe_lines(&failure("run it by hand"));
+    assert!(lines[0].contains("no answer within 60 s"), "{lines:?}");
+    assert_eq!(lines[1], "  run it by hand");
+    assert_eq!(mcp_probe_lines(&failure("")).len(), 1);
+}
+
+#[tokio::test]
+async fn cmd_mcp_tools_reports_missing_and_failing_servers() {
+    let _home = crate::cmd::helpers::IsolatedHome::new();
+    // Nothing configured: the same lines as `mcp list`, and no error.
+    cmd_mcp(&McpCmd::Tools { name: None }).await.unwrap();
+    let err = cmd_mcp(&McpCmd::Tools {
+        name: Some("nope".into()),
+    })
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("not found"), "{err}");
+
+    cmd_mcp(&McpCmd::Add {
+        name: "absent".into(),
+        command: Some("whycodes-no-such-mcp-binary".into()),
+        command_args: Vec::new(),
+        args: None,
+        url: None,
+        transport: None,
+        headers: vec![],
+    })
+    .await
+    .unwrap();
+    for name in [None, Some("absent".to_string())] {
+        let err = cmd_mcp(&McpCmd::Tools { name }).await.unwrap_err();
+        assert!(
+            err.to_string().contains("1 MCP server(s) did not connect"),
+            "{err}"
+        );
+    }
+}
