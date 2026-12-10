@@ -50,9 +50,12 @@ impl Segment {
     /// `doas`).
     pub fn elevated(&self) -> bool {
         let end = self.command_index().unwrap_or(self.words.len());
-        self.words[..end]
-            .iter()
-            .any(|w| matches!(program_name(&w.text), "sudo" | "doas"))
+        self.words[..end].iter().any(|w| {
+            matches!(
+                program_name(&w.text),
+                "sudo" | "doas" | "pkexec" | "runuser"
+            )
+        })
     }
 
     /// True when `xargs` hands the command its arguments from a pipe.
@@ -60,6 +63,12 @@ impl Segment {
         let end = self.command_index().unwrap_or(self.words.len());
         let wrappers = &self.words[..end];
         wrappers.iter().any(|w| program_name(&w.text) == "xargs")
+    }
+
+    /// True when the command's own name comes out of a substitution
+    /// (`$(echo rm) -rf ~`), so what runs is not known.
+    pub fn command_is_dynamic(&self) -> bool {
+        self.command_index().is_some_and(|i| self.words[i].dynamic)
     }
 
     /// Index of the command word: `nice -n 5 timeout 10 /bin/rm -rf ~` runs
@@ -139,6 +148,16 @@ const WRAPPERS: &[(&str, &[&str], usize)] = &[
         &["-I", "-L", "-n", "-P", "-s", "-d", "-E", "-a"],
         0,
     ),
+    // Multi-call binaries: the applet is the command.
+    ("busybox", &[], 0),
+    ("toybox", &[], 0),
+    ("setsid", &[], 0),
+    ("strace", &["-o", "-e", "-p", "-s", "-u"], 0),
+    ("ltrace", &["-o", "-e", "-p", "-s", "-u"], 0),
+    ("watch", &["-n", "--interval"], 0),
+    ("flock", &["-w", "--timeout", "-E"], 1),
+    ("pkexec", &["--user"], 0),
+    ("runuser", &["-u", "-g", "-G"], 0),
 ];
 
 /// A command word's program: its file name without directory or a Windows
