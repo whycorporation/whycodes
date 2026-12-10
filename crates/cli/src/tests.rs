@@ -1282,12 +1282,17 @@ fn turn_event_to_ci_remaining_variants() {
 #[test]
 fn run_shell_capture_stdout_stderr_and_empty() {
     let dir = tempfile::tempdir().unwrap();
-    let out = run_shell_capture("printf hi", dir.path());
+    // The command runs in the host shell: cmd.exe on Windows, sh elsewhere.
+    #[cfg(windows)]
+    let (hi, both, quiet) = ("echo hi", "echo out & echo err 1>&2", "cd .");
+    #[cfg(not(windows))]
+    let (hi, both, quiet) = ("printf hi", "printf out; printf err >&2", "true");
+    let out = run_shell_capture(hi, dir.path());
     assert!(out.contains("hi"), "{out}");
-    let mixed = run_shell_capture("printf out; printf err >&2", dir.path());
+    let mixed = run_shell_capture(both, dir.path());
     assert!(mixed.contains("out"), "{mixed}");
     assert!(mixed.contains("err"), "{mixed}");
-    let empty = run_shell_capture("true", dir.path());
+    let empty = run_shell_capture(quiet, dir.path());
     assert!(empty.contains("exit"), "{empty}");
 }
 
@@ -3490,7 +3495,18 @@ async fn cmd_upgrade_downloads_and_replaces_target() {
     let target = home.path().join("whycodes-bin");
     std::fs::write(&target, b"old-binary").unwrap();
 
-    let tar_bytes = {
+    // The release asset is a zip on Windows and a tar.gz elsewhere.
+    let archive_name = crate::upgrade::target_archive().unwrap();
+    let tar_bytes = if archive_name.ends_with(".zip") {
+        use std::io::Write;
+        let mut buf = Vec::new();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        zip.start_file("whycodes.exe", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"new").unwrap();
+        zip.finish().unwrap();
+        buf
+    } else {
         let mut raw = Vec::new();
         {
             let mut b = tar::Builder::new(&mut raw);
@@ -3508,7 +3524,6 @@ async fn cmd_upgrade_downloads_and_replaces_target() {
         gz
     };
     let digest = crate::upgrade::digest_of(&tar_bytes);
-    let archive_name = crate::upgrade::target_archive().unwrap();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

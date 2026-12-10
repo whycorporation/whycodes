@@ -29,6 +29,11 @@ fn main() -> std::io::Result<()> {
     }
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         delay_load_dlls();
+        // The whole session runs as one future on the main thread
+        // (`rt.block_on`). Windows gives that thread 1 MB where Linux gives
+        // 8 MB, and a debug build's `/init` in the plain REPL overflowed it.
+        // Reserve the same 8 MB; pages are committed only as they are used.
+        println!("cargo:rustc-link-arg-bins=/STACK:{MAIN_STACK_BYTES}");
     }
     if std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple") {
         // Drop dylibs nothing calls (the `libc` crate asks for libiconv on
@@ -37,6 +42,9 @@ fn main() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// Main-thread stack reserve for the Windows binary: what Linux gives by default.
+const MAIN_STACK_BYTES: u32 = 8 * 1024 * 1024;
 
 /// Boot/TTFF on Windows: load these system DLLs on first call instead of at
 /// process start. Eagerly loading them cost ~6 ms of a ~16 ms
