@@ -483,7 +483,16 @@ async fn zero_idle_timeout_does_not_evict() {
 async fn missing_binary_message_when_markers_match() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("Cargo.toml"), "[package]\n").unwrap();
-    let tool = LspTool::new();
+    // The host may have rust-analyzer installed; name a binary no host has.
+    let mut overlay = LspSettings::default();
+    overlay.servers.insert(
+        "rust-analyzer".into(),
+        LspServerSpec {
+            command: Some("whycodes-no-such-rust-analyzer".into()),
+            ..LspServerSpec::default()
+        },
+    );
+    let tool = LspTool::with_overlay(&overlay);
     let ctx = ToolContext::new(dir.path().to_str().unwrap());
     let path = dir.path().join("x.rs");
     let result = tool
@@ -676,4 +685,38 @@ fn write_diagnostics_show_errors_first_and_cap_the_list() {
     let text = format_write_diagnostics_for_test(&many).unwrap();
     assert_eq!(text.lines().count(), 12);
     assert!(text.ends_with("\n  (+3 more)"));
+}
+
+/// The start-failure message must not depend on what the host has
+/// installed: run a real program that is not a language server.
+#[tokio::test]
+async fn a_program_that_is_not_a_language_server_fails_to_start() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Cargo.toml"), "[package]\n").unwrap();
+    // This test binary with `--list` prints its tests and exits.
+    let program = std::env::current_exe().unwrap();
+    let mut overlay = LspSettings::default();
+    overlay.servers.insert(
+        "rust-analyzer".into(),
+        LspServerSpec {
+            command: Some(program.to_string_lossy().into_owned()),
+            args: vec!["--list".into()],
+            ..LspServerSpec::default()
+        },
+    );
+    let tool = LspTool::with_overlay(&overlay);
+    let ctx = ToolContext::new(dir.path().to_str().unwrap());
+    let path = dir.path().join("x.rs");
+    let result = tool
+        .execute(
+            json!({ "action": "diagnostics", "file_path": path.to_str().unwrap() }),
+            &ctx,
+        )
+        .await;
+    assert!(result.is_error, "{}", result.content);
+    assert!(
+        result.content.contains("Failed to start"),
+        "{}",
+        result.content
+    );
 }

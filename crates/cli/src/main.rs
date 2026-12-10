@@ -531,7 +531,7 @@ fn init_logging(cli: &Cli) {
         debug: cli.debug,
         // Keep stderr free while the alternate screen is active unless the
         // user asked for --debug (file still gets the firehose either way).
-        with_stderr: !is_tui || cli.debug,
+        with_stderr: (!is_tui && !reports_its_own_failures(cli)) || cli.debug,
     };
 
     if let Err(e) = whycodes_core::logging::init(opts) {
@@ -574,6 +574,17 @@ fn is_closed_pipe_panic(message: &str) -> bool {
 const CLOSED_PIPE_ERRORS: &[&str] = &["(os error 232)", "(os error 109)"];
 #[cfg(not(windows))]
 const CLOSED_PIPE_ERRORS: &[&str] = &["(os error 32)"];
+
+/// `mcp tools` prints each server's outcome itself; the same failures as
+/// log lines on stderr only repeat it.
+pub(crate) fn reports_its_own_failures(cli: &Cli) -> bool {
+    matches!(
+        &cli.command,
+        Some(Commands::Mcp {
+            cmd: McpCmd::Tools { .. }
+        })
+    )
+}
 
 pub(crate) fn is_tui_invoke(cli: &Cli) -> bool {
     !cli.plain

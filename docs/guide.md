@@ -1191,6 +1191,15 @@ checkout so you do not have to migrate them: `CLAUDE.md`, `GEMINI.md`,
 is skipped. In a git repo, parent directories up to the repository root are
 included.
 
+A file in a rules directory (`.whycodes/rules`, `.cursor/rules`,
+`.clinerules`, `.github/instructions`) may open with a `---` header. A rule
+that always applies is loaded without its header. A rule scoped to some
+files (`alwaysApply: false`, or `globs` / `applyTo` that do not match
+everything) is not loaded: the prompt names it with its files and
+`description`, and the agent reads it (`read rule://<name>`) when it works
+on a match. A scoped rule costs one line per session instead of its whole
+text.
+
 Provider or model extras belong in markdown next to `config.toml` (or the
 project `.whycodes/` dir). Long prompts stay out of TOML:
 
@@ -1461,6 +1470,13 @@ bash_risk_threshold = "destructive"   # caution | destructive | off
 
 The threshold is the lowest level that prompts. Default is `destructive`:
 `caution` would prompt on ordinary cleanup like `rm -rf target`.
+
+`destructive` also covers commands whose effect lands outside the machine's
+project and cannot be taken back: `git push --force` (any `--force…` flag
+or a `+refspec`), `git push --delete`, `kubectl delete`, `terraform destroy`,
+`docker system prune`, `docker volume rm`, `crontab -r`, `kill -9 -1`, and
+`cargo publish` / `npm publish` without `--dry-run`. `git stash clear`,
+`git branch -D` and `git reflog expire` are `caution`.
 
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:

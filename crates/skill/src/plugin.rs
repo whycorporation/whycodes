@@ -259,9 +259,14 @@ mod tests {
     #[tokio::test]
     async fn execute_uses_working_dir_and_workspace_env() {
         let dir = tempfile::tempdir().unwrap();
+        // Host shell syntax: `cd` prints the directory under cmd.exe.
+        #[cfg(windows)]
+        let command = "cd & echo ws=%PLUGIN_WORKSPACE%";
+        #[cfg(not(windows))]
+        let command = "pwd; echo ws=$PLUGIN_WORKSPACE";
         let config = PluginConfig {
             name: "cwd".into(),
-            command: "pwd; echo ws=$PLUGIN_WORKSPACE".into(),
+            command: command.into(),
             description: "d".into(),
             parameters: None,
             working_dir: Some(dir.path().display().to_string()),
@@ -286,9 +291,16 @@ mod tests {
         // shell inheriting it prints only "getcwd() failed" on stderr.
         let dir = tempfile::tempdir().unwrap();
         let cwd = Some(dir.path().display().to_string());
+        #[cfg(windows)]
+        let (both, out_only) = (
+            "echo out & echo err 1>&2 & exit 1",
+            "echo only-out & exit 1",
+        );
+        #[cfg(not(windows))]
+        let (both, out_only) = ("echo out; echo err >&2; exit 1", "echo only-out; exit 1");
         let stderr_cfg = PluginConfig {
             name: "se".into(),
-            command: "echo out; echo err >&2; exit 1".into(),
+            command: both.into(),
             description: "d".into(),
             parameters: None,
             working_dir: cwd.clone(),
@@ -305,7 +317,7 @@ mod tests {
 
         let stdout_cfg = PluginConfig {
             name: "so".into(),
-            command: "echo only-out; exit 1".into(),
+            command: out_only.into(),
             description: "d".into(),
             parameters: None,
             working_dir: cwd.clone(),

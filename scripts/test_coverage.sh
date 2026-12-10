@@ -113,4 +113,24 @@ if "$SCRIPT" --nope >/dev/null 2>&1; then
     exit 1
 fi
 
+# scripts/coverage_crate.sh: argument handling only (no llvm-cov run).
+CRATE_SCRIPT="$ROOT/scripts/coverage_crate.sh"
+crate_help="$("$CRATE_SCRIPT" --help)"
+need "scripts/coverage_crate.sh whycodes-agent" "$crate_help"
+printf '%s\n' "$crate_help" | grep -q '^set ' && {
+    printf 'error: coverage_crate.sh --help leaked script body\n' >&2
+    exit 1
+}
+if "$CRATE_SCRIPT" >/dev/null 2>&1; then
+    printf 'error: coverage_crate.sh without a crate should fail\n' >&2
+    exit 1
+fi
+if "$CRATE_SCRIPT" --nope >/dev/null 2>&1; then
+    printf 'error: coverage_crate.sh --nope should fail\n' >&2
+    exit 1
+fi
+crate_src="$(cat "$CRATE_SCRIPT")"
+need "LLVM_COV_FLAGS=-skip-expansions" "$crate_src"
+need "cargo llvm-cov clean --workspace" "$crate_src"
+
 printf 'ok\n'

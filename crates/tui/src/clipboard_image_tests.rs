@@ -161,10 +161,9 @@ fn read_windows_image_empty_clipboard_is_empty() {
     match read_os_image() {
         Ok(PromptClipboard::Empty | PromptClipboard::ImagePaths(_)) => {}
         Err(e) => {
-            assert!(
-                e.contains("PowerShell") || e.contains("too large") || e.contains("read clipboard"),
-                "{e}"
-            );
+            // A loaded host can also run PowerShell past its time limit.
+            let known = ["PowerShell", "too large", "read clipboard", "timed out"];
+            assert!(known.iter().any(|part| e.contains(part)), "{e}");
         }
         #[cfg(test)]
         Ok(PromptClipboard::Text(_)) => panic!("production OS path must not return Text"),

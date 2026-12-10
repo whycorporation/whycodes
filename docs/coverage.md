@@ -68,6 +68,37 @@ Needs `cargo-llvm-cov` and `llvm-tools` (`llvm-cov`, `llvm-profdata`):
   export LLVM_PROFDATA=$(command -v llvm-profdata)
   ```
 
+### One crate while iterating
+
+The workspace run takes about twenty minutes. To check the crates a change
+touches first:
+
+```bash
+scripts/coverage_crate.sh whycodes-agent
+scripts/coverage_crate.sh whycodes-tui whycodes-cli -- --skip slow_test
+```
+
+It prints covered/total lines per crate and the missed line numbers per
+file, with the same flags as the gate (`-skip-expansions`, `tests.rs`
+ignored). Three things it does for you, each of which has produced wrong
+numbers by hand:
+
+- It removes instrumented binaries left by another branch before
+  measuring. cargo-llvm-cov reports every binary it finds, and one built
+  from other sources maps them at its own line numbers: the total grows and
+  unrelated lines (comments, struct fields) look missed.
+- It retries without `--features whycodes-storage/bundled` when the crate
+  set does not depend on storage (cargo rejects the feature before any test
+  runs).
+- It prints `json <file>: covered/total` when the JSON summary CI checks
+  disagrees with the line view. That is a closure that never ran on a line
+  that did, such as `.map_err(|e| …)` after an `.await`; the line view
+  calls the line covered and CI does not.
+
+A per-crate run also reports lines that only another crate's tests cover.
+Run it on `main` for the same crate before blaming your change, and run
+`scripts/coverage.sh` before pushing when a 100% floor is involved.
+
 Do **not** loop `cargo llvm-cov -p <crate>` for each floor — that
 re-instruments the workspace (~12×). The Python script reads one JSON
 report.
