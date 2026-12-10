@@ -40,7 +40,41 @@ pub(super) fn apply_permission_overlay_event(
     let Some(allow) = permission_overlay_reply(key.code) else {
         return false;
     };
+    if hold_typeahead(app) {
+        return true;
+    }
     reply_permission(app, &mut rt.pending_perm_queue, allow);
+    true
+}
+
+/// Record a key typed outside a permission or question prompt, so a prompt
+/// that opens right after it does not take the next key as its answer.
+/// Enter ends the typing: what was typed is sent, nothing is in flight.
+pub(super) fn note_typing(app: &mut TuiApp, ev: &Event) {
+    let Event::Key(key) = ev else {
+        return;
+    };
+    let prompt_open = matches!(
+        app.dialogs.active(),
+        Some(DialogKind::Permission { .. } | DialogKind::Question(_))
+    );
+    if key.kind != KeyEventKind::Press || prompt_open {
+        return;
+    }
+    match key.code {
+        KeyCode::Enter => app.typeahead.submitted(),
+        _ => app.typeahead.typed_at(std::time::Instant::now()),
+    }
+}
+
+/// True (with a note on the status line) while the open prompt still
+/// ignores answers because the user was typing when it appeared.
+fn hold_typeahead(app: &mut TuiApp) -> bool {
+    if !app.typeahead.holds_at(std::time::Instant::now()) {
+        return false;
+    }
+    app.status_message = crate::typeahead::HELD_NOTE.into();
+    app.mark_dirty();
     true
 }
 
@@ -126,6 +160,9 @@ pub(super) fn apply_question_overlay_event(
     };
     if key.kind != KeyEventKind::Press && key.kind != KeyEventKind::Repeat {
         return false;
+    }
+    if hold_typeahead(app) {
+        return true;
     }
     let handled = handle_question_key(
         app,

@@ -3498,3 +3498,17 @@ Follow-up 2026-09-13: `RUNNER_TEMP` + `rm -rf` also threw away instrumented rlib
 **Fix:** Run `cargo llvm-cov clean --workspace` before measuring, then `cargo llvm-cov -p <crate> --lib --no-report` and `LLVM_COV_FLAGS=-skip-expansions cargo llvm-cov report --json --ignore-filename-regex 'tests\.rs$'`.
 
 **Prevention:** Clean before trusting a local per-crate number. On Windows `--html` produced an empty directory and `--text` is polluted by per-instantiation views, so read uncovered lines from the JSON segments (a line is mapped when the segment carried into it has a count or a region-entry segment starts on it).
+
+## A key typed just before a permission prompt answered it
+
+**Date:** 2026-12-10 · **Area:** `crates/tui` `run/prompts.rs`, `typeahead.rs`
+
+**Symptom:** While a turn ran, the user typed a follow-up message. A permission prompt opened under the keys, and the Enter meant to queue the message allowed the tool call; a typed digit picked a question's option the same way.
+
+**JSONL / crash:** none.
+
+**Root cause:** `apply_permission_overlay_event` and `apply_question_overlay_event` take every key event once their dialog is on the stack. Nothing told a key the user decided on before the prompt was painted from one pressed in answer to it.
+
+**Fix:** `TypeAhead` records the last key pressed outside a prompt (`note_typing`). A permission or question prompt that opens within 500 ms of it ignores answer keys for 600 ms and says so on the status line. Enter clears the record, because it sends what was typed and leaves nothing in flight; without that, a prompt right after a submitted message swallowed its first answer (`run_headless_question_tool_enter` hung).
+
+**Prevention:** A dialog that can open on its own while the prompt box has focus must not act on the first keys it receives without this check. Tests: `a_prompt_that_opens_mid_typing_ignores_the_next_answer_key`, `a_prompt_opened_while_typing_holds_answers_briefly`.
