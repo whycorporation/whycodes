@@ -288,6 +288,17 @@ fn assess_segment(
         }
         "cargo" | "npm" | "pnpm" | "yarn" => assess_publish(command, &args),
         "sh" | "bash" | "zsh" | "fish" => assess_shell_invocation(&args, previous, project, home),
+        _ if WINDOWS_DELETES.contains(&windows_name(command).as_str()) => {
+            assess_delete(command, &args, project, home)
+        }
+        _ if POWERSHELLS.contains(&windows_name(command).as_str()) => {
+            assess_powershell(&args, project, home)
+        }
+        _ if windows_name(command) == "cmd" => assess_cmd(&args, project, home),
+        _ if DISK_CMDLETS.contains(&windows_name(command).as_str()) => Assessment::at(
+            RiskLevel::Catastrophic,
+            format!("`{command}` erases or repartitions a disk"),
+        ),
         "eval" => assess_eval(&args, project, home),
         _ => Assessment::safe(),
     };
@@ -356,9 +367,52 @@ fn has_flag(args: &[&Word], short: &[char], long: &[&str]) -> bool {
     })
 }
 
+/// PowerShell's `Remove-Item` with its aliases, and cmd's `del` / `erase` /
+/// `rd`: deletes that a Windows shell runs, reached through `powershell -c`
+/// or `cmd /c`.
+const WINDOWS_DELETES: &[&str] = &["remove-item", "ri", "del", "erase", "rd"];
+const POWERSHELLS: &[&str] = &["powershell", "pwsh"];
+const DISK_CMDLETS: &[&str] = &[
+    "format-volume",
+    "clear-disk",
+    "initialize-disk",
+    "remove-partition",
+];
+
+/// A command name as Windows reads it: any letter case, `.exe` optional.
+fn windows_name(command: &str) -> String {
+    let lower = command.to_ascii_lowercase();
+    lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
+}
+
+/// A cmd switch such as `/s` or `/q`: a slash and one letter. For the
+/// commands that take them it is not a path to delete.
+fn is_cmd_switch(command: &str, arg: &str) -> bool {
+    let takes_switches = matches!(
+        windows_name(command).as_str(),
+        "rd" | "rmdir" | "del" | "erase"
+    );
+    let mut chars = arg.chars();
+    let slash_letter =
+        chars.next() == Some('/') && chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    takes_switches && slash_letter && chars.next().is_none()
+}
+
 fn assess_delete(command: &str, args: &[&Word], project: &Path, home: Option<&Path>) -> Assessment {
-    let recursive = has_flag(args, &['r', 'R'], &["recursive"]);
-    let forced = has_flag(args, &['f'], &["force"]);
+    // `-Recurse` / `-Force` (PowerShell) and `/s` / `/q` (cmd) say what
+    // `-r` / `-f` say.
+    let named = |names: &[&str]| {
+        args.iter()
+            .any(|w| names.iter().any(|n| w.text.eq_ignore_ascii_case(n)))
+    };
+    let recursive = has_flag(args, &['r', 'R'], &["recursive"]) || named(&["-recurse", "/s"]);
+    let forced = has_flag(args, &['f'], &["force"]) || named(&["-force", "-fo", "/q", "/f"]);
+    let targets: Vec<&Word> = args
+        .iter()
+        .filter(|w| !is_cmd_switch(command, &w.text))
+        .copied()
+        .collect();
+    let args = targets.as_slice();
 
     match worst_target(args, project, home) {
         Some((PathScope::Catastrophic, target)) => Assessment::at(
@@ -660,6 +714,58 @@ fn assess_shell_invocation(
         ));
     }
     piped.worse_of(assess_with_home(&script.text, project, home))
+}
+
+/// The words after the first one `is_flag` accepts, or `None` without it.
+fn words_after<'a>(args: &[&'a Word], is_flag: impl Fn(&str) -> bool) -> Option<Vec<&'a Word>> {
+    let at = args
+        .iter()
+        .position(|w| is_flag(&w.text.to_ascii_lowercase()))?;
+    Some(args[at + 1..].to_vec())
+}
+
+/// Assess the command line a Windows shell was handed, as `sh -c` is. In
+/// those shells a backslash separates path components instead of escaping
+/// the next character, so it is read as `/` here.
+fn assess_windows_script(words: &[&Word], project: &Path, home: Option<&Path>) -> Assessment {
+    if words.iter().any(|w| w.dynamic) {
+        return Assessment::at(
+            RiskLevel::Destructive,
+            "shell runs a command string built by substitution, which cannot be checked",
+        );
+    }
+    let script: Vec<String> = words.iter().map(|w| w.text.replace('\\', "/")).collect();
+    assess_with_home(&script.join(" "), project, home)
+}
+
+/// `powershell -Command "…"` / `pwsh -c "…"`: the string is the command.
+/// Without `-Command` the first plain word is. An encoded command hides it.
+fn assess_powershell(args: &[&Word], project: &Path, home: Option<&Path>) -> Assessment {
+    // PowerShell accepts any unambiguous prefix of a parameter name.
+    let prefix_of = |name: &'static str| move |arg: &str| arg.len() >= 2 && name.starts_with(arg);
+    if words_after(args, prefix_of("-encodedcommand")).is_some() {
+        return Assessment::at(
+            RiskLevel::Destructive,
+            "PowerShell runs an encoded command, which cannot be checked",
+        );
+    }
+    let plain = || {
+        args.iter()
+            .filter(|w| !w.text.starts_with('-'))
+            .copied()
+            .collect()
+    };
+    let script = words_after(args, prefix_of("-command")).unwrap_or_else(plain);
+    assess_windows_script(&script, project, home)
+}
+
+/// `cmd /c "…"` (or `/k`): the rest of the line is the command.
+fn assess_cmd(args: &[&Word], project: &Path, home: Option<&Path>) -> Assessment {
+    let run_flag = |arg: &str| matches!(arg, "/c" | "/k" | "//c" | "//k");
+    match words_after(args, run_flag) {
+        Some(script) => assess_windows_script(&script, project, home),
+        None => Assessment::safe(),
+    }
 }
 
 /// `eval` joins its arguments and runs them as a command line; same recursion
@@ -1256,6 +1362,75 @@ mod tests {
         ] {
             assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
         }
+    }
+
+    #[test]
+    fn deletes_through_a_windows_shell_are_assessed() {
+        for cmd in [
+            r#"powershell -Command "Remove-Item -Recurse -Force ~""#,
+            r#"powershell.exe -NoProfile -c "Remove-Item -Recurse -Force $env:USERPROFILE""#,
+            r#"pwsh -c "rm -rf ~""#,
+            r#"PowerShell 'ri -Recurse C:\'"#,
+            r#"cmd /c "rd /s /q %USERPROFILE%""#,
+            r#"cmd.exe /C "del /s /q C:\*""#,
+            r#"cmd //c rd /s /q ~"#,
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Catastrophic, "{cmd}");
+        }
+        // Outside the project: asked, not refused.
+        let outside = r#"pwsh -Command "Remove-Item -Recurse C:\Temp\scratch""#;
+        assert_eq!(level(outside), RiskLevel::Destructive);
+        assert!(reason(outside).contains("outside the project"));
+        // Inside the project a recursive delete is caution, a single file safe.
+        assert_eq!(
+            level(r#"pwsh -c "Remove-Item -Recurse -Force build""#),
+            RiskLevel::Caution
+        );
+        assert_eq!(level(r#"cmd /c "rd /s /q build""#), RiskLevel::Caution);
+        assert_eq!(level(r#"cmd /c "erase /q notes.txt""#), RiskLevel::Safe);
+        assert_eq!(level("del notes.txt"), RiskLevel::Safe);
+    }
+
+    #[test]
+    fn cmd_switches_are_not_paths() {
+        // `/s` and `/q` used to be read as directories under the root, and
+        // the cleanup was refused as catastrophic.
+        assert_eq!(level("rmdir /s /q build"), RiskLevel::Caution);
+        assert_eq!(level("rd /S /Q build"), RiskLevel::Caution);
+        // For `rm` a one-letter directory under the root is still a path.
+        assert_eq!(level("rm -rf /s"), RiskLevel::Catastrophic);
+        // `/s` alone, with force and no target, has nothing to check.
+        assert_eq!(level("rd /s /q"), RiskLevel::Destructive);
+    }
+
+    #[test]
+    fn windows_shells_that_hide_or_lack_a_command() {
+        let encoded = "powershell -EncodedCommand UgBlAG0AbwB2AGUA";
+        assert_eq!(level(encoded), RiskLevel::Destructive);
+        assert!(reason(encoded).contains("encoded command"));
+        assert_eq!(level("pwsh -e UgBlAG0A"), RiskLevel::Destructive);
+        let built = r#"pwsh -c "$(cat script.txt)""#;
+        assert_eq!(level(built), RiskLevel::Destructive);
+        assert!(reason(built).contains("built by substitution"));
+        // A script file, an everyday command and a bare shell stay safe.
+        for cmd in [
+            "powershell -ExecutionPolicy Bypass -File build.ps1",
+            r#"pwsh -c "Get-ChildItem src""#,
+            r#"cmd /c "dir /s""#,
+            "cmd",
+            "pwsh",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
+        }
+        for cmd in [
+            "Format-Volume -DriveLetter D",
+            "clear-disk 1",
+            "Initialize-Disk 2",
+            "Remove-Partition -DriveLetter E",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Catastrophic, "{cmd}");
+        }
+        assert!(reason("Format-Volume -DriveLetter D").contains("erases or repartitions"));
     }
 
     #[test]
