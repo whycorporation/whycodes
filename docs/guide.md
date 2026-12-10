@@ -67,7 +67,7 @@ Options (global):
   -m, --model <MODEL>        Model to use
   -a, --agent <AGENT>        Agent name to use
   -d, --dir <DIR>            Project directory (defaults to cwd)
-  -c, --continue             Resume the most recently updated session
+  -c, --continue             Resume this project's most recently updated session
   -r, --resume <SESSION_ID>  Resume a saved session (full id, unique prefix, or -N)
       --fork                 With -c / -r: continue in a copy, keep the original
       --plain                Line-based stdin REPL instead of the TUI
@@ -170,7 +170,8 @@ the doom-loop guard trips.
 whycodes -d ./my-project
 whycodes generate "Explain the error handling in main.rs" -d ./my-project
 whycodes run "Where is the retry logic?" -d ./my-project
-whycodes --continue
+git diff | whycodes generate -        # `-` reads the prompt from stdin
+whycodes --continue                  # this project's last session (any project's when it has none)
 whycodes --resume a1b2c3d4
 whycodes --resume a1b2c3d4 --fork   # branch off; a1b2c3d4 stays as it was
 whycodes --resume -2                 # the session before the latest one
@@ -1189,6 +1190,15 @@ checkout so you do not have to migrate them: `CLAUDE.md`, `GEMINI.md`,
 `.clinerules`, `.windsurfrules`, and `.whycodes/AGENTS.md`. Duplicate content
 is skipped. In a git repo, parent directories up to the repository root are
 included.
+
+A file in a rules directory (`.whycodes/rules`, `.cursor/rules`,
+`.clinerules`, `.github/instructions`) may open with a `---` header. A rule
+that always applies is loaded without its header. A rule scoped to some
+files (`alwaysApply: false`, or `globs` / `applyTo` that do not match
+everything) is not loaded: the prompt names it with its files and
+`description`, and the agent reads it (`read rule://<name>`) when it works
+on a match. A scoped rule costs one line per session instead of its whole
+text.
 
 Provider or model extras belong in markdown next to `config.toml` (or the
 project `.whycodes/` dir). Long prompts stay out of TOML:

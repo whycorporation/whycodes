@@ -258,6 +258,7 @@ mod tests {
                 env: None,
                 cwd: None,
                 url: None,
+                headers_helper: None,
                 headers: None,
             },
         ));
@@ -294,6 +295,7 @@ mod tests {
                 env: None,
                 cwd: None,
                 url: None,
+                headers_helper: None,
                 headers: None,
             },
         ));
@@ -306,6 +308,7 @@ mod tests {
                 env: None,
                 cwd: None,
                 url: Some("https://example".into()),
+                headers_helper: None,
                 headers: None,
             },
         ));
@@ -379,6 +382,7 @@ mod tests {
                 env: None,
                 cwd: None,
                 url: None,
+                headers_helper: None,
                 headers: None,
             },
         ));

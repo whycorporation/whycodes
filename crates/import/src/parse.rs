@@ -189,6 +189,7 @@ pub fn mcp_from_object(
             env,
             cwd,
             url,
+            headers_helper: None,
             headers,
         },
     ))

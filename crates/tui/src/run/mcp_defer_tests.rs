@@ -53,6 +53,7 @@ fn server_config(dir: &std::path::Path, body: &str) -> Option<Config> {
             env: None,
             cwd: Some(dir.to_string_lossy().into_owned()),
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
@@ -140,6 +141,7 @@ async fn failed_load_task_installs_nothing() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );

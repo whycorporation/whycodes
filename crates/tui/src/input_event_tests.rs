@@ -1569,6 +1569,7 @@ fn import_picker_space_toggles_and_enter_applies() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -3433,6 +3434,7 @@ fn import_picker_space_select_all_and_none() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -3686,6 +3688,7 @@ fn mouse_confirms_session_list_sessions_import_and_model_rows() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -4050,6 +4053,7 @@ fn move_in_dialog_to_empty_model_effort_mode_question_import() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -4259,6 +4263,7 @@ fn dialog_import_fold_page_and_confirm_remaining_arms() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -4427,6 +4432,7 @@ fn confirm_effort_mode_question_and_empty_import() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -5193,6 +5199,7 @@ fn import_enter_without_selection_toasts_and_stays_open() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -5569,6 +5576,7 @@ fn import_dialog_confirm_with_checked_sets_pending() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -5601,6 +5609,7 @@ fn mouse_import_toggles_row_and_question_other_focuses_free_text() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
@@ -6174,6 +6183,7 @@ fn import_confirm_without_checked_items_toasts_instead_of_applying() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));
