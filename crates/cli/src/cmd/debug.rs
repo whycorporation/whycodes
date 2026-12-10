@@ -83,6 +83,13 @@ fn collect_debug() -> DebugDump {
             Vec::new()
         }
     };
+    // Each `--version` is a process start (rustc goes through the rustup
+    // proxy): run the two side by side instead of one after the other.
+    let (rustc, git) = std::thread::scope(|scope| {
+        let rustc = scope.spawn(|| cmd_version("rustc"));
+        let git = cmd_version("git");
+        (rustc.join().unwrap_or_default(), git)
+    });
     DebugDump {
         version: PKG_VERSION.to_string(),
         git_hash: env!("WHYCODES_GIT_HASH").to_string(),
@@ -96,8 +103,8 @@ fn collect_debug() -> DebugDump {
             .ok()
             .map(|p| p.display().to_string()),
         home: std::env::var("HOME").ok(),
-        rustc: cmd_version("rustc"),
-        git: cmd_version("git"),
+        rustc,
+        git,
         env,
         oauth,
     }
