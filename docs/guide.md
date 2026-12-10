@@ -1504,6 +1504,11 @@ only appends: a dot entry in the home directory (`~/.ssh/authorized_keys`,
 `tar -C`, `unzip -d` and `rsync` write. Reading those files, and writing
 anywhere else outside the project such as `/tmp`, is unchanged.
 
+A script handed to an interpreter (`python -c`, `node -e`, `perl -e`,
+`ruby -e`, `php -r`) is not shell, so its targets cannot be classified. A
+literal one that calls a delete (`shutil.rmtree`, `os.remove`,
+`fs.rmSync`, `unlink`, `rm_rf`, …) prompts; other literal scripts run.
+
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:
 
