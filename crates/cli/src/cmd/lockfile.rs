@@ -425,10 +425,22 @@ fn signal_pid(pid: u32, _sig: i32) -> std::io::Result<()> {
         fn TerminateProcess(handle: *mut std::ffi::c_void, exit_code: u32) -> i32;
         fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
     }
+    // Pid 0 is the idle process, never a daemon. For a pid nobody has,
+    // OpenProcess fails with ERROR_INVALID_PARAMETER; report both the way
+    // unix does (ESRCH), as "no such process".
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    let gone = || std::io::Error::new(ErrorKind::NotFound, "no such process");
+    if pid == 0 {
+        return Err(gone());
+    }
     unsafe {
         let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
         if handle.is_null() {
-            return Err(std::io::Error::last_os_error());
+            let err = std::io::Error::last_os_error();
+            return Err(match err.raw_os_error() {
+                Some(ERROR_INVALID_PARAMETER) => gone(),
+                _ => err,
+            });
         }
         let ok = TerminateProcess(handle, 1) != 0;
         CloseHandle(handle);

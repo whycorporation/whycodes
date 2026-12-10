@@ -3512,3 +3512,17 @@ Follow-up 2026-09-13: `RUNNER_TEMP` + `rm -rf` also threw away instrumented rlib
 **Fix:** `TypeAhead` records the last key pressed outside a prompt (`note_typing`). A permission or question prompt that opens within 500 ms of it ignores answer keys for 600 ms and says so on the status line. Enter clears the record, because it sends what was typed and leaves nothing in flight; without that, a prompt right after a submitted message swallowed its first answer (`run_headless_question_tool_enter` hung).
 
 **Prevention:** A dialog that can open on its own while the prompt box has focus must not act on the first keys it receives without this check. Tests: `a_prompt_that_opens_mid_typing_ignores_the_next_answer_key`, `a_prompt_opened_while_typing_holds_answers_briefly`.
+
+## `/init` in the plain REPL overflowed the stack on Windows (debug builds)
+
+**Date:** 2026-12-10 · **Area:** `crates/cli` `build.rs`, `main.rs`
+
+**Symptom:** On a Windows host `whycodes --plain` exited with `0xC00000FD` and `thread 'main' has overflowed its stack` when `/init` ran. Only debug builds; `test_plain_repl_slash_commands_without_api_key` and `test_plain_repl_ollama_prompt_without_server` failed there. Linux and release builds were fine.
+
+**JSONL / crash:** none (the process dies before the panic hook).
+
+**Root cause:** `run_parsed_cli` polls the whole session as one future on the main thread (`rt.block_on(async_main(cli))`). The main thread's stack size comes from the executable header: 1 MB on Windows, 8 MB by default on Linux. A debug build's frames for a turn started from the REPL did not fit in 1 MB. The release build fit, with unknown headroom.
+
+**Fix:** `build.rs` passes `/STACK:8388608` to the MSVC linker for the `whycodes` binary. It is a reserve: pages are committed as they are touched, so start-up time and idle memory do not change.
+
+**Prevention:** Run the cli tests on a Windows host now and then; CI is Linux only and cannot see this. The same host run found tests written in `sh` syntax for code that goes through `cmd.exe` (`whycodes-skill` plugin tests, `run_shell_capture`), an upgrade test that always built a `tar.gz` (the Windows asset is a zip), an LSP test that needed `rust-analyzer` to be absent, and two test modules in `whycodes-import` guarding `WHYCODES_HOME` with different locks.
