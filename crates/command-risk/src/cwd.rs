@@ -70,16 +70,25 @@ pub(crate) enum Cwd {
 impl Cwd {
     /// Update for the `cd` / `pushd` / `popd` in `segment`, if it is one.
     pub(crate) fn follow(&mut self, segment: &Segment, start: &Path, home: Option<&Path>) {
-        let command = segment.command().unwrap_or_default();
-        if command == "popd" {
+        // PowerShell's names for the same commands count too.
+        let command = segment.command().unwrap_or_default().to_ascii_lowercase();
+        if matches!(command.as_str(), "popd" | "pop-location") {
             *self = Cwd::Unknown;
         }
-        if !matches!(command, "cd" | "pushd" | "chdir") {
+        let enters = [
+            "cd",
+            "pushd",
+            "chdir",
+            "set-location",
+            "sl",
+            "push-location",
+        ];
+        if !enters.contains(&command.as_str()) {
             return;
         }
-        let target = segment
-            .args()
-            .find(|w| w.text == "-" || !w.text.starts_with('-'));
+        // `-P` and cmd's `/d` are switches; a lone `-` is the previous directory.
+        let switch = |t: &str| t != "-" && (t.starts_with('-') || t.eq_ignore_ascii_case("/d"));
+        let target = segment.args().find(|w| !switch(&w.text));
         *self = match target {
             None => home.map_or(Cwd::Unknown, |h| Cwd::At(slashed(&h.to_string_lossy()))),
             Some(word) => self.entered(word, start, home),
@@ -125,6 +134,14 @@ impl Cwd {
         let rootless = words.get(args_from).is_none_or(|w| w.text.starts_with('-'));
         if name == "find" && rootless {
             words.insert(args_from, Word::new(dir.to_string(), false));
+        }
+        // `git` works on the repository it is run in: say which one.
+        if name == "git" {
+            let flag = Word::new("-C".to_string(), false);
+            words.splice(
+                args_from..args_from,
+                [flag, Word::new(dir.to_string(), false)],
+            );
         }
         Cow::Owned(Segment { words })
     }

@@ -289,7 +289,8 @@ fn assess_segment(
         "truncate" => assess_truncate(&args, project, home),
         "chmod" | "chown" => assess_permission_change(command, &args, project, home),
         "mv" => assess_move(&args, project, home),
-        "git" => assess_git(&args),
+        "git" => assess_git(&args, project, home),
+        "alias" | "trap" => assess_deferred(command, &args, project, home),
         "kill" => assess_kill(&args),
         "kubectl" | "terraform" | "tofu" | "docker" | "podman" | "crontab" | "gh" | "aws"
         | "gcloud" | "az" | "helm" | "dropdb" | "redis-cli" | "shutdown" | "reboot" | "halt"
@@ -671,7 +672,49 @@ fn assess_move(args: &[&Word], project: &Path, home: Option<&Path>) -> Assessmen
     }
 }
 
-fn assess_git(args: &[&Word]) -> Assessment {
+/// `alias ls='rm -rf ~'` and `trap 'rm -rf ~' EXIT` store a command that
+/// runs later, under another name or at exit. It is assessed now.
+fn assess_deferred(
+    command: &str,
+    args: &[&Word],
+    project: &Path,
+    home: Option<&Path>,
+) -> Assessment {
+    let plain = args.iter().filter(|w| !w.text.starts_with('-'));
+    let bodies: Vec<&str> = match command {
+        "alias" => plain
+            .filter_map(|w| w.text.split_once('=').map(|(_, body)| body))
+            .collect(),
+        _ => plain.take(1).map(|w| w.text.as_str()).collect(),
+    };
+    let mut worst = Assessment::safe();
+    for body in bodies {
+        let inner = assess_with_home(body, project, home);
+        if let Some(why) = inner.reason.filter(|_| inner.level > worst.level) {
+            let stored = format!("`{command}` stores a command to run later: {why}");
+            worst = Assessment::at(inner.level, stored);
+        }
+    }
+    worst
+}
+
+/// A git verdict of `caution` assumes the repository is the project. Run in
+/// another one (`git -C <dir>`, or after a `cd`), it is outside the project.
+fn assess_git(args: &[&Word], project: &Path, home: Option<&Path>) -> Assessment {
+    let verdict = assess_git_command(args);
+    let named = args.windows(2).filter(|pair| pair[0].text == "-C");
+    let mut dirs = named.map(|pair| pair[1].text.as_str());
+    let outside = |dir: &&str| paths::classify(dir, project, home) != PathScope::InProject;
+    match (dirs.rfind(outside), verdict.reason.as_deref()) {
+        (Some(dir), Some(why)) if verdict.level == RiskLevel::Caution => Assessment::at(
+            RiskLevel::Destructive,
+            format!("{why}, in {dir}, outside the project"),
+        ),
+        _ => verdict,
+    }
+}
+
+fn assess_git_command(args: &[&Word]) -> Assessment {
     let mut words: Vec<&str> = args.iter().map(|w| w.text.as_str()).collect();
     // `git -C <dir> clean -fdx`: global options come before the subcommand.
     while let Some(option) = words.first().copied().filter(|w| w.starts_with('-')) {
@@ -1603,7 +1646,7 @@ mod tests {
             RiskLevel::Safe
         );
         assert_eq!(level("cd ~ && git status"), RiskLevel::Safe);
-        assert_eq!(level("cd /tmp && git reset --hard"), RiskLevel::Caution);
+        assert_eq!(level("cd /tmp && git reset --hard"), RiskLevel::Destructive);
         assert_eq!(
             level("cd /tmp && rm -rf /work/proj/build"),
             RiskLevel::Caution
@@ -1617,6 +1660,56 @@ mod tests {
             level("cd 'C:/Temp' && rm -rf build"),
             RiskLevel::Destructive
         );
+    }
+
+    #[test]
+    fn stored_commands_other_homes_and_git_elsewhere() {
+        // A command kept for later is assessed when it is stored.
+        assert_eq!(level("alias ls='rm -rf ~'; ls"), RiskLevel::Catastrophic);
+        assert_eq!(
+            level("alias -p ll='ls -l' gone='rm -rf /'"),
+            RiskLevel::Catastrophic
+        );
+        assert_eq!(level("trap 'rm -rf ~' EXIT"), RiskLevel::Catastrophic);
+        assert!(reason("trap 'rm -rf ~' EXIT").starts_with("`trap` stores a command"));
+        assert_eq!(level("alias ll='ls -l'"), RiskLevel::Safe);
+        assert_eq!(level("trap 'echo done' EXIT INT"), RiskLevel::Safe);
+        assert_eq!(level("trap - EXIT"), RiskLevel::Safe);
+        assert_eq!(level("alias"), RiskLevel::Safe);
+
+        // `~alice` is another account's home; a path inside it is outside.
+        assert_eq!(level("rm -rf ~alice"), RiskLevel::Catastrophic);
+        assert_eq!(level("rm -rf ~alice/"), RiskLevel::Catastrophic);
+        assert_eq!(level("rm -rf ~alice/*"), RiskLevel::Catastrophic);
+        assert_eq!(level("rm -rf ~alice/tmp/x"), RiskLevel::Destructive);
+
+        // git in another repository: what is caution in the project prompts.
+        for cmd in [
+            "cd ~ && git clean -fdx",
+            "git -C /srv/site reset --hard",
+            "cd $WHERE; git checkout .",
+            r#"pwsh -c "Set-Location ~; git clean -fd""#,
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        let elsewhere = reason("git -C /srv/site reset --hard");
+        assert!(elsewhere.ends_with("in /srv/site, outside the project"));
+        assert_eq!(level("git -C sub clean -fdx"), RiskLevel::Caution);
+        assert_eq!(level("cd sub && git reset --hard"), RiskLevel::Caution);
+        assert_eq!(level("cd ~ && git status"), RiskLevel::Safe);
+        assert_eq!(level("cd ~ && git push --force"), RiskLevel::Destructive);
+
+        // PowerShell and cmd spellings of `cd`.
+        for cmd in [
+            r#"pwsh -c "Set-Location ~; Remove-Item -Recurse -Force .""#,
+            r#"pwsh -c "sl ~; ri -Recurse *""#,
+            r#"pwsh -c "Push-Location ~; rm -r -fo *""#,
+            r#"cmd /c "cd /d C:/ & rd /s /q .""#,
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Catastrophic, "{cmd}");
+        }
+        let popped = r#"pwsh -c "Set-Location C:/Temp; Pop-Location; Remove-Item -Recurse build""#;
+        assert_eq!(level(popped), RiskLevel::Destructive);
     }
 
     #[test]
