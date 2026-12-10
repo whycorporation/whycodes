@@ -1055,6 +1055,12 @@ fn version_only_argv_and_tui_invoke() {
     plain.plain = true;
     assert!(!is_tui_invoke(&plain));
     assert!(!is_tui_invoke(&cli(Some(Commands::Stats))));
+
+    // Only `mcp tools` prints its own connect failures.
+    let mcp = |cmd| cli(Some(Commands::Mcp { cmd }));
+    assert!(reports_its_own_failures(&mcp(McpCmd::Tools { name: None })));
+    assert!(!reports_its_own_failures(&mcp(McpCmd::List)));
+    assert!(!reports_its_own_failures(&cli(None)));
 }
 
 #[test]
