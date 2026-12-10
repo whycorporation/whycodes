@@ -81,6 +81,26 @@ async fn blame_on_real_repo_prints_revision_and_range() {
         .await;
     assert!(!blame.is_error, "{}", blame.content);
     assert!(!blame.content.is_empty(), "{}", blame.content);
+
+    // An option in place of a revision is refused before git runs.
+    std::fs::write(
+        root.join("other.txt"),
+        "not in history
+",
+    )
+    .unwrap();
+    let option = GitBlameTool::new()
+        .execute(
+            json!({"file": "a.txt", "revision": "--contents=other.txt"}),
+            &ctx,
+        )
+        .await;
+    assert!(option.is_error, "{}", option.content);
+    assert!(
+        option.content.contains("not an option"),
+        "{}",
+        option.content
+    );
 }
 
 #[tokio::test]
