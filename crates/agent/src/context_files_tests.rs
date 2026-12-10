@@ -243,3 +243,97 @@ fn nested_for_caps_the_bytes_attached_at_once() {
     ));
     assert!(block.ends_with("\n</nested-instructions>"));
 }
+
+#[test]
+fn scoped_rules_are_named_and_always_rules_lose_their_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let rules = dir.path().join(".cursor/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(rules.join(name), text).unwrap();
+    write(
+        "a-always.mdc",
+        "---\r\ndescription: House style\nalwaysApply: true\n---\nUse tabs.\n",
+    );
+    write(
+        "b-scoped.mdc",
+        "---\ndescription: \"SQL migrations\"\nglobs: db/**/*.sql\nalwaysApply: false\n---\nNEVER-LOADED body\n",
+    );
+    write("c-globs.mdc", "---\nglobs: '*.tsx'\n---\nReact body\n");
+    write("d-bare.mdc", "---\nalwaysApply: False\n---\nBare body\n");
+    write(
+        "e-open.mdc",
+        "---\nglobs: **\ndescription:\n---\nEverywhere body\n",
+    );
+    write("f-plain.mdc", "No header at all\n");
+    write(
+        "g-unclosed.mdc",
+        "---\nalwaysApply: false\nstill the text\n",
+    );
+    write("h-dashes.mdc", "--- not a header\n---\nkept\n");
+    // The same opening in a file outside a rules directory is left alone.
+    std::fs::write(
+        dir.path().join("AGENTS.md"),
+        "---\nalwaysApply: false\n---\nroot body",
+    )
+    .unwrap();
+
+    let files = discover(dir.path());
+    let text = |name: &str| {
+        let found = files.iter().find(|f| f.label.ends_with(name));
+        found.map(|f| f.content.clone()).unwrap_or_default()
+    };
+    assert_eq!(text("a-always.mdc"), "Use tabs.");
+    let scoped = text("b-scoped.mdc");
+    assert!(scoped.starts_with("Not loaded"), "{scoped}");
+    assert!(scoped.contains("Files: db/**/*.sql."), "{scoped}");
+    assert!(scoped.contains("About: SQL migrations."), "{scoped}");
+    assert!(!scoped.contains("NEVER-LOADED"), "{scoped}");
+    let globs = text("c-globs.mdc");
+    assert!(
+        globs.contains("Files: *.tsx.") && !globs.contains("React body"),
+        "{globs}"
+    );
+    let bare = text("d-bare.mdc");
+    assert!(
+        bare.starts_with("Not loaded") && !bare.contains("Files:"),
+        "{bare}"
+    );
+    assert!(!bare.contains("About:"), "{bare}");
+    assert_eq!(text("e-open.mdc"), "Everywhere body");
+    assert_eq!(text("f-plain.mdc"), "No header at all");
+    assert!(text("g-unclosed.mdc").contains("still the text"));
+    assert!(text("h-dashes.mdc").starts_with("--- not a header"));
+    assert!(text("AGENTS.md").contains("alwaysApply: false"));
+
+    // `applyTo` (the `.github/instructions` spelling) scopes a rule too, and
+    // a rule that is only a header adds nothing.
+    let gh = dir.path().join(".github/instructions");
+    std::fs::create_dir_all(&gh).unwrap();
+    std::fs::write(
+        gh.join("ts.md"),
+        "---\napplyTo: \"**/*.ts\"\n---\nTS body\n",
+    )
+    .unwrap();
+    std::fs::write(gh.join("empty.md"), "---\napplyTo: \"**\"\n---\n").unwrap();
+    let files = discover(dir.path());
+    let ts = files.iter().find(|f| f.label.ends_with("ts.md")).unwrap();
+    assert!(ts.content.contains("Files: **/*.ts."), "{}", ts.content);
+    assert!(!files.iter().any(|f| f.label.ends_with("empty.md")));
+    assert!(!in_rules_dir(std::path::Path::new("/")));
+}
+
+#[test]
+fn nested_rule_files_follow_their_header_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let rules = dir.path().join("pkg/.cursor/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(
+        rules.join("x.mdc"),
+        "---\nalwaysApply: true\n---\nPackage rule\n",
+    )
+    .unwrap();
+    let mut seen = BTreeSet::new();
+    let nested = nested_for(dir.path(), &dir.path().join("pkg/src.rs"), &mut seen);
+    assert_eq!(nested.len(), 1, "{nested:?}");
+    assert_eq!(nested[0].content, "Package rule");
+}
