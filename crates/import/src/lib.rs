@@ -44,6 +44,12 @@ pub fn has_discoverable_sources(home: &std::path::Path, consent: &ConsentStore) 
         .any(|s| s.state != SourceState::Symlink)
 }
 
+/// The lock for every test that changes `WHYCODES_HOME`. A lock per module
+/// let two modules change the variable at once, and whichever read it
+/// second saw the other's directory.
+#[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;

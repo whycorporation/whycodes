@@ -38,7 +38,7 @@ pub use app::UpdateOffer;
 pub use remote::RemoteAttach;
 pub use run::{
     LoopInject, RESUME_LATEST, TuiExit, TuiRunOptions, paint_first_frame_sync,
-    resolve_and_load_session, run, run_sync, tui_available,
+    resolve_and_load_session, resolve_and_load_session_in, run, run_sync, tui_available,
 };
 pub use theme::file as theme_file;
 pub use theme::tokens;

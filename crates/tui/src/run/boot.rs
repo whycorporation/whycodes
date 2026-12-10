@@ -28,7 +28,7 @@ pub(super) fn apply_resume(
         system_prompt,
         want,
         auto_title,
-        try_load_session(want).map_err(|e| e.to_string()),
+        try_load_session_in(want, Some(&session.project_path.clone())).map_err(|e| e.to_string()),
     );
 }
 
