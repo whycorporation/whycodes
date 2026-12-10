@@ -109,8 +109,16 @@ pub fn assess_with_home(command: &str, working_dir: &Path, home: Option<&Path>) 
     // One variant per reading of the variables assigned in the line; the
     // first keeps them as written. The worst reading wins.
     for segments in &variants {
-        for (i, segment) in segments.iter().enumerate() {
-            let previous = i.checked_sub(1).and_then(|p| segments.get(p));
+        // A `cd` earlier in the line decides what the relative paths after
+        // it mean: read each segment from the directory it runs in.
+        let mut cwd = crate::cwd::Cwd::default();
+        let mut placed = Vec::with_capacity(segments.len());
+        for segment in segments {
+            placed.push(cwd.relocate(segment));
+            cwd.follow(segment, working_dir, home);
+        }
+        for (i, segment) in placed.iter().enumerate() {
+            let previous = i.checked_sub(1).and_then(|p| placed.get(p)).map(|s| &**s);
             worst = worst.worse_of(assess_segment(segment, previous, working_dir, home));
         }
     }
@@ -1501,6 +1509,66 @@ mod tests {
         ] {
             assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
         }
+    }
+
+    #[test]
+    fn relative_paths_are_read_from_the_directory_a_cd_left_them_in() {
+        for cmd in [
+            "cd ~ && rm -rf .",
+            "cd / ; rm -rf *",
+            "pushd ~; rm -rf *",
+            "(cd ~; rm -rf .)",
+            "cd && rm -rf .",
+            "cd /etc && cd .. && rm -rf *",
+            "cd ~ && find -delete",
+            "cd ~ && find . -name x | xargs rm",
+            "cd ~ && dd if=/dev/zero of=.",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Catastrophic, "{cmd}");
+        }
+        // Outside the project the same delete prompts, and names the place.
+        let outside = "cd /tmp/work && rm -rf build";
+        assert_eq!(level(outside), RiskLevel::Destructive);
+        assert!(reason(outside).contains("/tmp/work/build"));
+        assert_eq!(level("cd .. && rm -rf proj2"), RiskLevel::Destructive);
+        assert_eq!(level("cd ~ && echo x >> .bashrc"), RiskLevel::Destructive);
+        assert_eq!(
+            level("cd /etc; sed -i s/a/b/ hosts"),
+            RiskLevel::Destructive
+        );
+        // A `cd` nobody can follow leaves the targets unknown.
+        for cmd in [
+            "cd $WHERE && rm -rf build",
+            "cd - && rm -rf build",
+            "cd \"$(mktemp -d)\" && rm -rf build",
+            "cd /tmp; popd; rm -rf build",
+            "cd $WHERE; cd sub; rm -rf build",
+            "cd $WHERE && find -delete",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        // Inside the project nothing changes, and neither do words that are
+        // not paths or paths that were absolute already.
+        assert_eq!(level("cd sub && rm -rf build"), RiskLevel::Caution);
+        assert_eq!(
+            level("cd sub/dir && cd .. && rm notes.txt"),
+            RiskLevel::Safe
+        );
+        assert_eq!(level("cd ~ && git status"), RiskLevel::Safe);
+        assert_eq!(level("cd /tmp && git reset --hard"), RiskLevel::Caution);
+        assert_eq!(
+            level("cd /tmp && rm -rf /work/proj/build"),
+            RiskLevel::Caution
+        );
+        assert_eq!(
+            level("cd /tmp && rm -rf -- ~/x \"$HOME/y\""),
+            RiskLevel::Destructive
+        );
+        assert_eq!(level("cd -P sub && rm -rf build"), RiskLevel::Caution);
+        assert_eq!(
+            level("cd 'C:/Temp' && rm -rf build"),
+            RiskLevel::Destructive
+        );
     }
 
     #[test]
