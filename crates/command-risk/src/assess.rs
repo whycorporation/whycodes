@@ -297,7 +297,18 @@ fn assess_segment(
         "cargo" | "npm" | "pnpm" | "yarn" => assess_publish(command, &args),
         "python" | "python3" | "python2" | "node" | "deno" | "bun" | "ruby" | "perl" | "php"
         | "lua" => assess_interpreter(command, &args),
-        "sh" | "bash" | "zsh" | "fish" => assess_shell_invocation(&args, previous, project, home),
+        // `su -c "…"` and `script -c "…"` run their string through a shell.
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "su" | "script" => {
+            assess_shell_invocation(&args, previous, project, home)
+        }
+        // A command named by a substitution could be anything. Read with
+        // `rm`'s flags it is judged as the delete it may be; without them
+        // (`$(which python) x.py`) it is left alone.
+        _ if segment.command_is_dynamic()
+            && has_flag(&args, &['r', 'R', 'f'], &["recursive", "force"]) =>
+        {
+            assess_delete("a command built by substitution", &args, project, home)
+        }
         _ if WINDOWS_DELETES.contains(&windows_name(command).as_str()) => {
             assess_delete(command, &args, project, home)
         }
@@ -322,7 +333,10 @@ fn assess_segment(
     // `Destructive`: not knowing a target is a reason to ask, not a reason to
     // refuse outright. Only a target we positively identified as catastrophic
     // earns a refusal.
-    let base = if segment.has_dynamic() && base.level >= RiskLevel::Caution {
+    // A verdict that is already catastrophic named its target; a second,
+    // unresolvable word does not make that target less certain.
+    let unsure = base.level >= RiskLevel::Caution && base.level < RiskLevel::Catastrophic;
+    let base = if segment.has_dynamic() && unsure {
         Assessment::at(
             base.level.escalate().min(RiskLevel::Destructive),
             format!(
@@ -658,7 +672,17 @@ fn assess_move(args: &[&Word], project: &Path, home: Option<&Path>) -> Assessmen
 }
 
 fn assess_git(args: &[&Word]) -> Assessment {
-    let words: Vec<&str> = args.iter().map(|w| w.text.as_str()).collect();
+    let mut words: Vec<&str> = args.iter().map(|w| w.text.as_str()).collect();
+    // `git -C <dir> clean -fdx`: global options come before the subcommand.
+    while let Some(option) = words.first().copied().filter(|w| w.starts_with('-')) {
+        words.drain(
+            ..if matches!(option, "-C" | "-c") {
+                2.min(words.len())
+            } else {
+                1
+            },
+        );
+    }
     let sub = words.first().copied().unwrap_or("");
     let has = |flag: &str| words.contains(&flag);
 
@@ -814,7 +838,11 @@ fn assess_publish(command: &str, args: &[&Word]) -> Assessment {
 }
 
 /// `curl … | sh` runs code nobody has read.
-fn assess_piped_shell(previous: Option<&Segment>) -> Assessment {
+fn assess_piped_shell(
+    previous: Option<&Segment>,
+    project: &Path,
+    home: Option<&Path>,
+) -> Assessment {
     let Some(previous) = previous else {
         return Assessment::safe();
     };
@@ -823,6 +851,26 @@ fn assess_piped_shell(previous: Option<&Segment>) -> Assessment {
             RiskLevel::Destructive,
             format!("output of `{c}` is piped straight into a shell"),
         ),
+        // A decoder hides the script on purpose or by accident; either way
+        // nobody can read it here.
+        Some(c @ ("base64" | "base32" | "xxd" | "openssl" | "uudecode" | "gunzip" | "zcat")) => {
+            Assessment::at(
+                RiskLevel::Destructive,
+                format!("output of `{c}` is piped into a shell and cannot be read"),
+            )
+        }
+        // `echo "rm -rf ~" | sh`: the text is the script.
+        Some("echo" | "printf") => {
+            let text: Vec<&str> = previous.args().map(|w| w.text.as_str()).collect();
+            let inner = assess_with_home(&text.join(" "), project, home);
+            match inner.reason {
+                Some(why) => Assessment::at(
+                    inner.level,
+                    format!("a shell runs the text piped to it: {why}"),
+                ),
+                None => Assessment::safe(),
+            }
+        }
         _ => Assessment::safe(),
     }
 }
@@ -842,7 +890,7 @@ fn assess_shell_invocation(
     project: &Path,
     home: Option<&Path>,
 ) -> Assessment {
-    let piped = assess_piped_shell(previous);
+    let piped = assess_piped_shell(previous, project, home);
     let Some(pos) = args.iter().position(|w| is_c_flag(&w.text)) else {
         return piped;
     };
@@ -2045,6 +2093,50 @@ mod tests {
         ] {
             assert_eq!(level(cmd), RiskLevel::Catastrophic, "{cmd}");
         }
+        for cmd in [
+            "busybox rm -rf ~",
+            "toybox rm -rf ~",
+            "setsid rm -rf ~",
+            "strace -o trace.txt rm -rf ~",
+            "ltrace rm -rf ~",
+            "watch -n 1 rm -rf ~",
+            "flock /tmp/lock rm -rf ~",
+            "pkexec rm -rf /",
+            "runuser -u root -- rm -rf /",
+            "su -c 'rm -rf /'",
+            "su - root -c 'rm -rf ~'",
+            "script -c 'rm -rf ~' /dev/null",
+            "dash -c 'rm -rf ~'",
+            "$(echo rm) -rf ~",
+            "`which rm` -rf /",
+            r#"echo "rm -rf ~" | bash"#,
+            "printf 'rm -rf /' | sh",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Catastrophic, "{cmd}");
+        }
+        assert!(reason("pkexec touch x").contains("elevated"));
+        let piped = reason(r#"echo "rm -rf ~" | bash"#);
+        assert!(
+            piped.starts_with("a shell runs the text piped to it"),
+            "{piped}"
+        );
+        for cmd in [
+            "echo cm0gLXJmIH4= | base64 -d | sh",
+            "xxd -r payload.hex | bash",
+            "zcat s.gz | sh",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        // A command named by a substitution is left alone without `rm`'s flags.
+        assert_eq!(level("$(which python) script.py"), RiskLevel::Safe);
+        assert_eq!(level("$(which python) -f notes.txt"), RiskLevel::Safe);
+        assert_eq!(level("echo hello | sh"), RiskLevel::Safe);
+        assert_eq!(
+            level("git -C sub -c core.x=1 clean -fdx"),
+            RiskLevel::Caution
+        );
+        assert_eq!(level("git --no-pager -C sub status"), RiskLevel::Safe);
+        assert_eq!(level("git -C"), RiskLevel::Safe);
         // A wrapper with nothing after it runs nothing we know of.
         assert_eq!(level("timeout 5"), RiskLevel::Safe);
         assert_eq!(level("sudo -u root"), RiskLevel::Safe);

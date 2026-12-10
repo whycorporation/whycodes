@@ -1516,6 +1516,11 @@ what would actually run:
   `cd / ; rm -rf *` are refused like `rm -rf ~`, and `cd /tmp/work && rm -rf
   build` prompts. After a `cd` that cannot be followed (`cd $DIR`, `cd -`,
   `popd`) a relative target is unknown and prompts.
+- Programs that run another command are looked through: `sudo`, `env`,
+  `timeout`, `xargs`, `busybox`, `setsid`, `strace`, `watch`, `flock`,
+  `pkexec`, `runuser`, and the string of `sh -c`, `su -c` and `script -c`.
+  Text piped into a shell is read as the script (`echo "rm -rf ~" | bash`);
+  a decoder piped into one (`base64 -d | sh`) cannot be read and prompts.
 - Variables assigned earlier in the line are followed: `DIR=/; rm -rf $DIR`,
   `d=~; rm -rf "$d"`, `X=~ rm -rf $X`, `export T=$HOME && rm -rf "$T"` and
   `for d in build ~; do rm -rf $d; done` are refused. A variable whose value
