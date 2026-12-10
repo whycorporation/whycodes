@@ -291,6 +291,7 @@ pub(crate) async fn cmd_mcp(cmd: &McpCmd) -> anyhow::Result<()> {
                 env: None,
                 cwd: None,
                 url: url.clone(),
+                headers_helper: None,
                 headers: header_map,
             };
             server
