@@ -45,9 +45,7 @@
   "core": [
     "index"
   ],
-  "format": [
-    "core"
-  ],
+  "format": [],
   "function": [
     "core"
   ],

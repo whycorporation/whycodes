@@ -13,7 +13,6 @@ serde_json.workspace = true
 whycodes-index = { path = "../index", version = "0.6" }
 thiserror.workspace = true
 chrono.workspace = true
-uuid.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 directories.workspace = true
