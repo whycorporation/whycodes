@@ -335,7 +335,7 @@ pub(crate) async fn cmd_mcp(cmd: &McpCmd) -> anyhow::Result<()> {
                 mcp_empty_lines().iter().for_each(|line| println!("{line}"));
                 return Ok(());
             }
-            let limit = whycodes_agent::mcp_load::SERVER_START_TIMEOUT;
+            let limit = whycodes_agent::mcp_load::server_start_timeout();
             let probes = whycodes_agent::mcp_load::probe_mcp_servers(&config, limit).await;
             let lines = probes.iter().flat_map(mcp_probe_lines);
             lines.for_each(|line| println!("{line}"));

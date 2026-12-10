@@ -706,3 +706,15 @@ async fn probe_lists_tools_and_reports_the_servers_that_fail() {
             .is_empty()
     );
 }
+
+#[test]
+fn start_timeout_takes_seconds_in_range_from_the_environment() {
+    let from = |v: &str| start_timeout_from(Some(v.to_string()));
+    assert_eq!(start_timeout_from(None), SERVER_START_TIMEOUT);
+    assert_eq!(from(" 5 "), Duration::from_secs(5));
+    assert_eq!(from("600"), Duration::from_secs(600));
+    for ignored in ["0", "601", "-3", "soon", ""] {
+        assert_eq!(from(ignored), SERVER_START_TIMEOUT, "{ignored:?}");
+    }
+    assert_eq!(server_start_timeout(), SERVER_START_TIMEOUT);
+}
