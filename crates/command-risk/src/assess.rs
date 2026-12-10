@@ -283,9 +283,9 @@ fn assess_segment(
         "mv" => assess_move(&args, project, home),
         "git" => assess_git(&args),
         "kill" => assess_kill(&args),
-        "kubectl" | "terraform" | "tofu" | "docker" | "podman" | "crontab" => {
-            assess_outside_effect(command, &args)
-        }
+        "kubectl" | "terraform" | "tofu" | "docker" | "podman" | "crontab" | "gh" | "aws"
+        | "gcloud" | "az" | "helm" | "dropdb" | "redis-cli" | "shutdown" | "reboot" | "halt"
+        | "poweroff" => assess_outside_effect(command, &args),
         "cargo" | "npm" | "pnpm" | "yarn" => assess_publish(command, &args),
         "sh" | "bash" | "zsh" | "fish" => assess_shell_invocation(&args, previous, project, home),
         _ if WINDOWS_DELETES.contains(&windows_name(command).as_str()) => {
@@ -652,22 +652,56 @@ fn assess_outside_effect(command: &str, args: &[&Word]) -> Assessment {
         "docker" | "podman" if pair("volume", "rm") || pair("volume", "prune") => {
             "`docker volume rm` / `prune` deletes volumes and the data in them"
         }
+        "docker" | "podman" if has("down") && (flag("-v") || flag("--volumes")) => {
+            "`docker compose down -v` deletes the project's volumes and the data in them"
+        }
         "crontab" if has_flag(args, &['r'], &[]) => "`crontab -r` removes every scheduled job",
+        "gh" if has("delete") => "`gh … delete` removes it on GitHub",
+        "aws" if pair("s3", "rb") || (pair("s3", "rm") && flag("--recursive")) => {
+            "`aws s3 rm --recursive` / `rb` deletes objects or the bucket"
+        }
+        "aws"
+            if words
+                .iter()
+                .any(|w| w.starts_with("delete-") || w.starts_with("terminate-")) =>
+        {
+            "`aws … delete-*` / `terminate-*` removes cloud resources"
+        }
+        "gcloud" | "az" if has("delete") => "a cloud `delete` removes the resource",
+        "helm" if has("uninstall") || has("delete") => "`helm uninstall` removes the release",
+        "dropdb" => "`dropdb` deletes the database",
+        "redis-cli" if words.iter().any(|w| is_redis_flush(w)) => {
+            "`redis-cli FLUSHALL` / `FLUSHDB` deletes every key"
+        }
+        "shutdown" | "reboot" | "halt" | "poweroff" => "this stops or restarts the machine",
         _ => return Assessment::safe(),
     };
     Assessment::at(RiskLevel::Destructive, what)
 }
 
+fn is_redis_flush(word: &str) -> bool {
+    word.eq_ignore_ascii_case("flushall") || word.eq_ignore_ascii_case("flushdb")
+}
+
 /// `cargo publish` / `npm publish`: a published version cannot be replaced.
-/// `--dry-run` (cargo also `-n`) publishes nothing.
+/// `cargo yank` and `npm unpublish` take one away from everyone who depends
+/// on it. `--dry-run` (cargo also `-n`) does nothing.
 fn assess_publish(command: &str, args: &[&Word]) -> Assessment {
     let dry_run = args.iter().any(|w| w.text == "--dry-run" || w.text == "-n");
-    if plain_words(args).first() != Some(&"publish") || dry_run {
-        return Assessment::safe();
-    }
+    let what = match plain_words(args).first().copied() {
+        _ if dry_run => return Assessment::safe(),
+        Some("publish") => "uploads a release that cannot be replaced",
+        Some(verb @ ("yank" | "unpublish")) => {
+            return Assessment::at(
+                RiskLevel::Destructive,
+                format!("`{command} {verb}` withdraws a release others may depend on"),
+            );
+        }
+        _ => return Assessment::safe(),
+    };
     Assessment::at(
         RiskLevel::Destructive,
-        format!("`{command} publish` uploads a release that cannot be replaced"),
+        format!("`{command} publish` {what}"),
     )
 }
 
@@ -1336,6 +1370,50 @@ mod tests {
             "docker volume ls",
             "docker image prune",
             "crontab -l",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn deleting_in_a_cloud_or_stopping_the_machine_is_destructive() {
+        for cmd in [
+            "gh repo delete owner/repo --yes",
+            "gh release delete v1.0 --yes",
+            "aws s3 rm s3://bucket --recursive",
+            "aws s3 rb s3://bucket",
+            "aws ec2 terminate-instances --instance-ids i-1",
+            "aws rds delete-db-instance --db-instance-identifier prod",
+            "gcloud projects delete my-proj",
+            "az group delete -n prod --yes",
+            "helm uninstall prod-db",
+            "helm delete prod-db",
+            "docker compose down -v",
+            "podman compose down --volumes",
+            "dropdb prod",
+            "redis-cli FLUSHALL",
+            "redis-cli -n 2 flushdb",
+            "shutdown -h now",
+            "reboot",
+            "halt",
+            "poweroff",
+            "cargo yank --version 1.0.0",
+            "npm unpublish my-pkg --force",
+        ] {
+            assert_eq!(level(cmd), RiskLevel::Destructive, "{cmd}");
+        }
+        assert!(reason("cargo yank --version 1.0.0").contains("`cargo yank` withdraws"));
+        for cmd in [
+            "gh pr list",
+            "aws s3 ls",
+            "aws s3 rm s3://bucket/one.txt",
+            "aws ec2 describe-instances",
+            "gcloud projects list",
+            "az group list",
+            "helm list",
+            "docker compose down",
+            "redis-cli GET key",
+            "cargo yank --dry-run",
         ] {
             assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");
         }
