@@ -49,7 +49,7 @@ pub fn discover(project_path: &Path) -> Vec<ContextFile> {
             let Ok(raw) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let trimmed = raw.trim();
+            let trimmed = rule_text(&path, raw.trim());
             if trimmed.is_empty() {
                 continue;
             }
@@ -133,8 +133,69 @@ fn nested_dirs(project_path: &Path, file: &Path) -> Vec<PathBuf> {
 
 fn read_trimmed(path: &Path) -> String {
     std::fs::read_to_string(path)
-        .map(|raw| raw.trim().to_string())
+        .map(|raw| rule_text(path, raw.trim()))
         .unwrap_or_default()
+}
+
+/// What a file in a rules directory adds to the prompt.
+///
+/// Rule files may open with a `---` header. A rule that always applies is
+/// its body without the header. A rule scoped to some files (`alwaysApply:
+/// false`, or `globs` / `applyTo` that do not match everything) is not
+/// loaded: one line says what it covers, and the model reads the file when
+/// it works on a match. Loading every scoped rule into every session spent
+/// its tokens whether or not the session touched those files.
+/// Files outside a rules directory are returned as they are.
+fn rule_text(path: &Path, text: &str) -> String {
+    let Some((header, body)) = in_rules_dir(path).then(|| split_header(text)).flatten() else {
+        return text.to_string();
+    };
+    let scope = header_value(header, "globs").or_else(|| header_value(header, "applyTo"));
+    let scoped = scope.is_some_and(|globs| !matches!(globs, "**" | "**/*" | "*"));
+    let on_demand = match header_value(header, "alwaysApply") {
+        Some(always) => always.eq_ignore_ascii_case("false"),
+        None => scoped,
+    };
+    if !on_demand {
+        return body.to_string();
+    }
+    let mut note = String::from("Not loaded: this rule applies to some files only.");
+    if let Some(globs) = scope {
+        note.push_str(&format!(" Files: {globs}."));
+    }
+    if let Some(about) = header_value(header, "description") {
+        note.push_str(&format!(" About: {about}."));
+    }
+    note.push_str(" Read this file before working on what it covers.");
+    note
+}
+
+/// Whether `path` sits directly in one of the rule directories of
+/// [`whycodes_core::project_rule_dirs`].
+fn in_rules_dir(path: &Path) -> bool {
+    let dir = path.parent().and_then(Path::file_name);
+    let dir = dir.and_then(|name| name.to_str()).unwrap_or_default();
+    matches!(dir, "rules" | "instructions" | ".clinerules")
+}
+
+/// `(header, body)` of a text that opens with a `---` block.
+fn split_header(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix("---")?;
+    let rest = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))?;
+    let end = rest.find("\n---")?;
+    Some((&rest[..end], rest[end + 4..].trim()))
+}
+
+/// The value of `key` in a header, without quotes; `None` when absent or empty.
+fn header_value<'a>(header: &'a str, key: &str) -> Option<&'a str> {
+    let line = header.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        (name.trim() == key).then_some(value)
+    })?;
+    let value = line.trim().trim_matches(['"', '\'']).trim();
+    (!value.is_empty()).then_some(value)
 }
 
 /// Nested instructions as a block appended to the tool result that found them.

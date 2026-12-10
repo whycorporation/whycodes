@@ -366,3 +366,37 @@ async fn cmd_mcp_tools_reports_missing_and_failing_servers() {
         );
     }
 }
+
+#[test]
+fn long_tool_descriptions_are_cut_and_failures_read_as_name_then_error() {
+    let long = "x".repeat(250);
+    let tool = whycodes_mcp::McpTool {
+        name: "search".into(),
+        description: Some(format!("{long}\nsecond line")),
+        input_schema: serde_json::json!({}),
+    };
+    let line = mcp_tool_line("docs", &tool);
+    assert!(line.ends_with('…'), "{line}");
+    let about = line.rsplit("  ").next().unwrap();
+    assert_eq!(about.chars().count(), 100, "{about}");
+    // A description that fits is shown whole.
+    assert_eq!(short_line("fits"), "fits");
+
+    let failed = whycodes_agent::mcp_load::McpProbe {
+        server: "stuck".into(),
+        outcome: Err(whycodes_agent::mcp_load::McpFailure {
+            server: "stuck".into(),
+            error: "no answer".into(),
+            hint: String::new(),
+        }),
+    };
+    let line = mcp_probe_lines(&failed).remove(0);
+    let plain: String = line
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .collect();
+    assert!(
+        plain.contains("stuck") && plain.contains(": ") && plain.contains("no answer"),
+        "{plain}"
+    );
+}

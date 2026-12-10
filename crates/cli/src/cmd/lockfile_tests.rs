@@ -237,11 +237,19 @@ fn signal_unknown_pid_errors() {
     // Cover the unix kill wrapper without signalling this process.
     // Never use u32::MAX: `pid as i32` is -1, and kill(-1, SIGTERM)
     // broadcasts to every process we can signal.
+    // Unix: ESRCH (3), which Rust may map to Uncategorized, not NotFound
+    // (ENOENT). Windows has no errno for it and reports NotFound.
+    let no_such_process = |err: &std::io::Error| {
+        if cfg!(unix) {
+            err.raw_os_error() == Some(3)
+        } else {
+            err.kind() == ErrorKind::NotFound
+        }
+    };
     let err = signal_term(unused_pid()).unwrap_err();
-    // ESRCH (3). Rust may map it to Uncategorized, not NotFound (ENOENT).
-    assert_eq!(err.raw_os_error(), Some(3), "{err:?}");
+    assert!(no_such_process(&err), "{err:?}");
     let err = signal_kill(unused_pid()).unwrap_err();
-    assert_eq!(err.raw_os_error(), Some(3), "{err:?}");
+    assert!(no_such_process(&err), "{err:?}");
 }
 
 #[test]
