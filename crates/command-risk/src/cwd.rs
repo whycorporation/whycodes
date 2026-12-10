@@ -71,8 +71,9 @@ impl Cwd {
     /// Update for the `cd` / `pushd` / `popd` in `segment`, if it is one.
     pub(crate) fn follow(&mut self, segment: &Segment, start: &Path, home: Option<&Path>) {
         // PowerShell's names for the same commands count too.
-        let command = segment.command().unwrap_or_default().to_ascii_lowercase();
-        if matches!(command.as_str(), "popd" | "pop-location") {
+        let command = segment.command().unwrap_or_default();
+        let named = |names: &[&str]| names.iter().any(|n| command.eq_ignore_ascii_case(n));
+        if named(&["popd", "pop-location"]) {
             *self = Cwd::Unknown;
         }
         let enters = [
@@ -83,7 +84,7 @@ impl Cwd {
             "sl",
             "push-location",
         ];
-        if !enters.contains(&command.as_str()) {
+        if !named(&enters) {
             return;
         }
         // `-P` and cmd's `/d` are switches; a lone `-` is the previous directory.
@@ -118,8 +119,14 @@ impl Cwd {
             Cwd::At(dir) => dir.as_str(),
             Cwd::Unknown => UNKNOWN_DIR,
         };
-        let name = segment.command().unwrap_or_default().to_ascii_lowercase();
-        let takes_paths = PATH_COMMANDS.contains(&name.as_str());
+        let command = segment.command().unwrap_or_default();
+        let named = |name: &str| command.eq_ignore_ascii_case(name);
+        let takes_paths = PATH_COMMANDS.iter().any(|name| named(name));
+        let redirects = || segment.words.iter().any(|w| tokenize::is_redirect(&w.text));
+        // Most segments name no path the checks read: leave those as they are.
+        if !takes_paths && !named("git") && !redirects() {
+            return Cow::Borrowed(segment);
+        }
         let args_from = segment.words.len() - segment.args().count();
         let mut words = segment.words.clone();
         let mut after_redirect = false;
@@ -132,11 +139,11 @@ impl Cwd {
         }
         // `find` without a search root searches the current directory.
         let rootless = words.get(args_from).is_none_or(|w| w.text.starts_with('-'));
-        if name == "find" && rootless {
+        if named("find") && rootless {
             words.insert(args_from, Word::new(dir.to_string(), false));
         }
         // `git` works on the repository it is run in: say which one.
-        if name == "git" {
+        if named("git") {
             let flag = Word::new("-C".to_string(), false);
             words.splice(
                 args_from..args_from,
