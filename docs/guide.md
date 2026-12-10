@@ -1516,6 +1516,12 @@ what would actually run:
   `cd / ; rm -rf *` are refused like `rm -rf ~`, and `cd /tmp/work && rm -rf
   build` prompts. After a `cd` that cannot be followed (`cd $DIR`, `cd -`,
   `popd`) a relative target is unknown and prompts.
+- A command stored for later is assessed when it is stored:
+  `alias ls='rm -rf ~'`, `trap 'rm -rf ~' EXIT`.
+- `~alice` is another account's home directory and is refused like `~`.
+- `git reset --hard`, `git clean -f` and the like are `caution` in the
+  project and prompt when they run in another repository (`git -C <dir>`,
+  or after a `cd` out of the project).
 - Programs that run another command are looked through: `sudo`, `env`,
   `timeout`, `xargs`, `busybox`, `setsid`, `strace`, `watch`, `flock`,
   `pkexec`, `runuser`, and the string of `sh -c`, `su -c` and `script -c`.

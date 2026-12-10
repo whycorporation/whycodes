@@ -216,6 +216,17 @@ pub fn classify(raw: &str, project: &Path, home: Option<&Path>) -> PathScope {
     // A glob stands for everything under its parent, so `/*` is `/`.
     let expanded = strip_glob_tail(&expanded);
 
+    // `~alice` is another account's home directory, wherever the system
+    // keeps it; a path inside it is at least outside the project.
+    if let Some(account) = other_account(&expanded) {
+        let whole = !account.trim_end_matches(['/', '\\']).contains(['/', '\\']);
+        return if whole {
+            PathScope::Catastrophic
+        } else {
+            PathScope::Outside
+        };
+    }
+
     // `C:` (also what `C:\*` leaves) is drive-relative on Windows and a
     // plain relative name elsewhere. Either way the command means the drive.
     if is_bare_drive(&expanded) {
@@ -263,6 +274,17 @@ pub fn classify(raw: &str, project: &Path, home: Option<&Path>) -> PathScope {
     } else {
         PathScope::Outside
     }
+}
+
+/// `~alice` or `~alice/rest`: the part after the tilde, when the tilde is
+/// followed by an account name. `~` and `~/x` are the current user's.
+fn other_account(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix('~')?;
+    let named = rest
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    named.then_some(rest)
 }
 
 /// Drop a trailing glob component, so a path is judged by the directory the
