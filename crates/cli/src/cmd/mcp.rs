@@ -152,10 +152,22 @@ pub(crate) fn mcp_tool_line(server: &str, tool: &whycodes_mcp::McpTool) -> Strin
         .unwrap_or_default();
     let name = whycodes_agent::mcp_load::bound_tool_name(server, &tool.name);
     let about = tool.description.as_deref().unwrap_or("");
-    let about = about.lines().next().unwrap_or("").trim();
+    let about = short_line(about.lines().next().unwrap_or("").trim());
     format!("  {name}({})  {about}", args.join(", "))
         .trim_end()
         .to_string()
+}
+
+/// Longest description shown per tool; the rest is one `read` away.
+const TOOL_ABOUT_CHARS: usize = 100;
+
+/// `text` cut to [`TOOL_ABOUT_CHARS`] with an ellipsis when it is longer.
+fn short_line(text: &str) -> String {
+    if text.chars().count() <= TOOL_ABOUT_CHARS {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(TOOL_ABOUT_CHARS - 1).collect();
+    format!("{}…", kept.trim_end())
 }
 
 fn arg_label(name: &str, required: &[&str]) -> String {
@@ -175,7 +187,7 @@ pub(crate) fn mcp_probe_lines(probe: &whycodes_agent::mcp_load::McpProbe) -> Vec
             lines
         }
         Err(failure) => {
-            let mut lines = vec![format!("{} {}", probe.server.bold(), failure.error.red())];
+            let mut lines = vec![format!("{}: {}", probe.server.bold(), failure.error.red())];
             if !failure.hint.is_empty() {
                 lines.push(format!("  {}", failure.hint));
             }
