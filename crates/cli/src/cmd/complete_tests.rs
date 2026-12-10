@@ -260,3 +260,27 @@ name = "hidden"
     drop(db);
     assert!(session_id_prefixes().is_empty());
 }
+
+#[test]
+fn value_lists_are_read_once_per_script_only() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    fn read() -> Vec<String> {
+        READS.fetch_add(1, Ordering::SeqCst);
+        vec!["v".to_string()]
+    }
+    // Outside a script every call reads again.
+    assert_eq!(once_per_script("test-key", read), ["v"]);
+    assert_eq!(once_per_script("test-key", read), ["v"]);
+    assert_eq!(READS.load(Ordering::SeqCst), 2);
+    // Inside one script the list is read once; the cache ends with it.
+    let seen = with_value_cache(|| {
+        let first = once_per_script("test-key", read);
+        let second = once_per_script("test-key", read);
+        (first, second)
+    });
+    assert_eq!(seen.0, seen.1);
+    assert_eq!(READS.load(Ordering::SeqCst), 3);
+    once_per_script("test-key", read);
+    assert_eq!(READS.load(Ordering::SeqCst), 4);
+}
