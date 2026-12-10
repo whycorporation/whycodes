@@ -104,22 +104,52 @@ fn worktree_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_'
 }
 
-/// Path argument for file mutators / readers (permission path globs).
+/// True when a file tool's `path` names something outside `working_dir`.
+///
+/// The path is resolved the way the tool will resolve it: joined to the
+/// working directory, `.` and `..` folded, and symbolic links followed
+/// through the nearest directory that exists (the file itself may not exist
+/// yet). Looking only at the first component let `sub/../../x`, `./../x`
+/// and, on Windows, a rooted path without a drive (`\Windows\win.ini`)
+/// count as inside. `~` is the home directory to whoever reads the path.
 pub(crate) fn path_outside_workspace(path: &str, working_dir: &str) -> bool {
-    let p = std::path::Path::new(path);
-    if p.is_absolute() {
-        let cwd = std::path::Path::new(working_dir);
-        return std::fs::canonicalize(p)
-            .ok()
-            .and_then(|abs| {
-                std::fs::canonicalize(cwd)
-                    .ok()
-                    .map(|root| !abs.starts_with(&root))
-            })
-            .unwrap_or(true);
+    if path.starts_with('~') {
+        return true;
     }
-    let first = path.split(['/', '\\']).find(|s| !s.is_empty());
-    matches!(first, Some(".." | "~"))
+    let root = std::path::Path::new(working_dir);
+    let target = real_path(&folded(&root.join(path)));
+    !target.starts_with(real_path(root))
+}
+
+/// `path` with `.` dropped and each `..` taking the component before it.
+fn folded(path: &std::path::Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => drop(out.pop()),
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `path` with symbolic links resolved through its nearest existing
+/// ancestor; the part that does not exist yet is kept as written. A path
+/// with no ancestor that resolves comes back unchanged.
+fn real_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut missing = Vec::new();
+    let mut current = path;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(current) {
+            return missing.iter().rev().fold(real, |dir, name| dir.join(name));
+        }
+        let (Some(parent), Some(name)) = (current.parent(), current.file_name()) else {
+            return path.to_path_buf();
+        };
+        missing.push(name);
+        current = parent;
+    }
 }
 
 pub(crate) fn file_tool_path(tc: &ToolCall) -> Option<String> {

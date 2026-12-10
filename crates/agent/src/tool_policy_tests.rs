@@ -134,3 +134,57 @@ fn pretty_or_display_falls_back_when_pretty_errors() {
     assert_eq!(pretty_json_or(Err(err), &json!(true)), "true");
     assert_eq!(pretty_json_or(Ok("ok".into()), &json!(true)), "ok");
 }
+
+#[test]
+fn a_path_is_judged_where_it_really_lands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/lib.rs"), "").unwrap();
+    std::fs::write(dir.path().join("secret.txt"), "").unwrap();
+    let cwd = root.to_string_lossy().into_owned();
+    let outside = |path: &str| path_outside_workspace(path, &cwd);
+
+    // `..` anywhere in the path counts, not only in front.
+    assert!(outside("src/../../secret.txt"));
+    assert!(outside("./../secret.txt"));
+    assert!(outside("src/../.."));
+    assert!(outside("../project-sibling/new.txt"));
+    // Folding that stays inside is inside, and so is a file that is not there yet.
+    assert!(!outside("src/../src/lib.rs"));
+    assert!(!outside("./src/./lib.rs"));
+    assert!(!outside("src/new/deep/file.rs"));
+    assert!(!outside("../project/src/lib.rs"));
+    let new_absolute = root.join("notes").join("todo.md");
+    assert!(!outside(&new_absolute.to_string_lossy()));
+    assert!(!outside(&cwd));
+    // A rooted path is the root of the filesystem (of the drive on Windows).
+    assert!(outside("/whycodes-no-such-root-dir/x"));
+    assert!(outside("~"));
+    assert!(outside("~other/x"));
+
+    // A relative working directory keeps its leading `.` out of the result.
+    assert_eq!(
+        folded(std::path::Path::new("./a/../b")),
+        std::path::Path::new("b")
+    );
+    // Nothing of a relative path exists: it comes back as written.
+    let nowhere = std::path::Path::new("whycodes-no-such-dir/x");
+    assert_eq!(real_path(nowhere), nowhere);
+}
+
+/// A link inside the project that points out of it leads outside.
+#[cfg(unix)]
+#[test]
+fn a_symlink_out_of_the_project_is_outside() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, root.join("link")).unwrap();
+    let cwd = root.to_string_lossy().into_owned();
+    assert!(path_outside_workspace("link/new.txt", &cwd));
+    assert!(path_outside_workspace("link", &cwd));
+    assert!(!path_outside_workspace("plain/new.txt", &cwd));
+}
