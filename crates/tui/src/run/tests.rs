@@ -1255,6 +1255,7 @@ fn refresh_sidebar_and_dashboard() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
@@ -11380,6 +11381,7 @@ async fn mcp_slash_lists_servers_and_runs_prompts() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );
@@ -12593,4 +12595,38 @@ fn a_prompt_that_opens_mid_typing_ignores_the_next_answer_key() {
         Some(DialogKind::Question(_))
     ));
     assert_eq!(app.status_message, crate::typeahead::HELD_NOTE);
+}
+
+#[test]
+fn latest_and_relative_resume_count_the_current_project_first() {
+    let db = whycodes_storage::db::Database::open_in_memory().unwrap();
+    let save = |project: &str, text: &str| {
+        let mut s = Session::new(std::path::PathBuf::from(project), "sys".into());
+        s.add_user_message(text);
+        s.save_to_db(&db).unwrap();
+        s.id
+    };
+    let a_old = save("/work/a", "a old");
+    let a_new = save("/work/a", "a new");
+    let b_only = save("/work/b", "b only");
+    let load = |want: &str, project: Option<&str>| {
+        let project = project.map(std::path::Path::new);
+        let found = resolve_and_load_session_in(&db, want, project).unwrap();
+        found.map(|s| s.id)
+    };
+    // Without a project (and through the old entry point) the newest wins.
+    assert_eq!(load(RESUME_LATEST, None), Some(b_only.clone()));
+    // In project a, "latest" and -N stay inside a; a trailing slash and
+    // backslashes still name the same project.
+    assert_eq!(load(RESUME_LATEST, Some("/work/a")), Some(a_new.clone()));
+    assert_eq!(load("-2", Some("/work/a/")), Some(a_old.clone()));
+    assert_eq!(load("-3", Some("/work/a")), None);
+    assert_eq!(load("latest", Some(r"\work\a")), Some(a_new));
+    // A project with no session of its own falls back to all of them.
+    assert_eq!(
+        load(RESUME_LATEST, Some("/work/none")),
+        Some(b_only.clone())
+    );
+    // An id is found wherever it was saved.
+    assert_eq!(load(&a_old, Some("/work/b")), Some(a_old));
 }

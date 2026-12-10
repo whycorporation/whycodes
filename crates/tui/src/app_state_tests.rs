@@ -284,6 +284,7 @@ fn import_picker_toggle_and_select_all() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     ));

@@ -67,7 +67,7 @@ Options (global):
   -m, --model <MODEL>        Model to use
   -a, --agent <AGENT>        Agent name to use
   -d, --dir <DIR>            Project directory (defaults to cwd)
-  -c, --continue             Resume the most recently updated session
+  -c, --continue             Resume this project's most recently updated session
   -r, --resume <SESSION_ID>  Resume a saved session (full id, unique prefix, or -N)
       --fork                 With -c / -r: continue in a copy, keep the original
       --plain                Line-based stdin REPL instead of the TUI
@@ -170,7 +170,8 @@ the doom-loop guard trips.
 whycodes -d ./my-project
 whycodes generate "Explain the error handling in main.rs" -d ./my-project
 whycodes run "Where is the retry logic?" -d ./my-project
-whycodes --continue
+git diff | whycodes generate -        # `-` reads the prompt from stdin
+whycodes --continue                  # this project's last session (any project's when it has none)
 whycodes --resume a1b2c3d4
 whycodes --resume a1b2c3d4 --fork   # branch off; a1b2c3d4 stays as it was
 whycodes --resume -2                 # the session before the latest one

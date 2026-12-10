@@ -337,6 +337,13 @@ edit the global file.
 | `cwd` | — | — | Working directory for the spawned process. Unset leaves the child in the WhyCodes process directory. |
 | `url` | — | — | Remote endpoint for `http` / `sse` / `auto`. Required for those transports. |
 | `headers` | — | — | Extra HTTP headers for a remote server. An `Authorization` header here wins over a token stored by `whycodes mcp login`. |
+| `headers_helper` | — | — | Command line run in the host shell before each connect to a remote server, for credentials that expire. It prints the headers to send: one `Name: value` per line, or one JSON object of strings. They replace same-named `headers`. `WHYCODES_MCP_SERVER` and `WHYCODES_MCP_URL` are set for it; it gets 15 seconds. A helper that fails, times out or prints something else fails that server's connect. |
+
+A server gets 60 seconds to start and list its tools; one that takes longer
+is dropped with a note. `WHYCODES_MCP_START_TIMEOUT` (seconds, 1 to 600)
+changes that for the process. The TUI connects servers in the background,
+but a headless run (`generate`, `run --format json`) waits for them before
+its first turn, so CI may want a lower value.
 
 ## `[[hooks]]`
 

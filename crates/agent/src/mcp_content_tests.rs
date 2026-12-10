@@ -245,6 +245,7 @@ async fn agent_keeps_connected_servers() {
             env: None,
             cwd: None,
             url: None,
+            headers_helper: None,
             headers: None,
         },
     );

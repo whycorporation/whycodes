@@ -91,13 +91,31 @@ pub async fn register_mcp_tools(
     executor: &mut ToolExecutor,
     config: &Config,
 ) -> (usize, Vec<McpServerHandle>, Vec<McpFailure>) {
-    register_mcp_tools_within(executor, config, SERVER_START_TIMEOUT).await
+    register_mcp_tools_within(executor, config, server_start_timeout()).await
 }
 
 /// How long one server may take to connect and list its tools. `npx -y`
 /// can download the server first, so this is generous; nothing waits on it
 /// in the foreground for long (the TUI loads servers in the background).
 pub const SERVER_START_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Env var: seconds one MCP server may take to start, 1 to 600. A headless
+/// run waits for its servers before the first turn, so CI can lower this to
+/// stop one hung server from costing every run a minute.
+pub const SERVER_START_TIMEOUT_ENV: &str = "WHYCODES_MCP_START_TIMEOUT";
+
+/// [`SERVER_START_TIMEOUT`] unless `env` holds a number of seconds in range.
+pub fn start_timeout_from(env: Option<String>) -> Duration {
+    match env.and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(secs) if (1..=600).contains(&secs) => Duration::from_secs(secs),
+        _ => SERVER_START_TIMEOUT,
+    }
+}
+
+/// The start limit for this process: [`SERVER_START_TIMEOUT_ENV`] or the default.
+pub fn server_start_timeout() -> Duration {
+    start_timeout_from(std::env::var(SERVER_START_TIMEOUT_ENV).ok())
+}
 
 async fn register_mcp_tools_within(
     executor: &mut ToolExecutor,
@@ -278,8 +296,13 @@ pub(crate) async fn connect_servers(
             let server = server.clone();
             let data_dir = data_dir.clone();
             async move {
-                let server = with_oauth_header(&server_name, server, &data_dir).await;
-                let result = start_server(&server, limit).await;
+                let result = match with_helper_headers(&server_name, server.clone()).await {
+                    Ok(ready) => {
+                        let ready = with_oauth_header(&server_name, ready, &data_dir).await;
+                        start_server(&ready, limit).await
+                    }
+                    Err(e) => Err(e),
+                };
                 (server_name, server, result)
             }
         })
@@ -322,6 +345,103 @@ async fn start_server(
         .map_err(|_| anyhow::anyhow!("no answer within {} s", limit.as_secs_f32()))?
 }
 
+/// How long a `headers_helper` may run before the connect gives up on it.
+pub(crate) const HEADERS_HELPER_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Run a remote server's `headers_helper` and add the headers it prints;
+/// they replace same-named ones from `headers`. Without a helper (or for a
+/// stdio server) `server` comes back unchanged. A helper that fails, times
+/// out or prints something else fails the connect with that reason.
+pub(crate) async fn with_helper_headers(
+    name: &str,
+    server: McpServerConfig,
+) -> anyhow::Result<McpServerConfig> {
+    with_helper_headers_within(name, server, HEADERS_HELPER_TIMEOUT).await
+}
+
+async fn with_helper_headers_within(
+    name: &str,
+    mut server: McpServerConfig,
+    limit: Duration,
+) -> anyhow::Result<McpServerConfig> {
+    let Some(command) = server.headers_helper.clone().filter(|_| server.is_remote()) else {
+        return Ok(server);
+    };
+    let mut helper = host_shell(&command);
+    helper.env("WHYCODES_MCP_SERVER", name);
+    helper.env(
+        "WHYCODES_MCP_URL",
+        server.url.as_deref().unwrap_or_default(),
+    );
+    helper.stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let ran = tokio::time::timeout(limit, helper.output()).await;
+    let output = ran.map_err(|_| helper_timed_out(limit))??;
+    if !output.status.success() {
+        anyhow::bail!("headers_helper failed ({})", output.status);
+    }
+    let fresh = parse_helper_headers(&String::from_utf8_lossy(&output.stdout))?;
+    let headers = server.headers.get_or_insert_with(HashMap::new);
+    headers.retain(|old, _| !fresh.keys().any(|new| new.eq_ignore_ascii_case(old)));
+    headers.extend(fresh);
+    Ok(server)
+}
+
+fn helper_timed_out(limit: Duration) -> anyhow::Error {
+    anyhow::anyhow!(
+        "headers_helper gave no answer within {} s",
+        limit.as_secs_f32()
+    )
+}
+
+/// `command` in the host shell: `cmd /C` on Windows, `sh -c` elsewhere.
+fn host_shell(command: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    let shell = {
+        // `raw_arg`: cmd does not understand the escaping `arg` applies.
+        let mut shell = tokio::process::Command::new("cmd");
+        shell.arg("/C").raw_arg(command);
+        shell
+    };
+    #[cfg(not(windows))]
+    let shell = {
+        let mut shell = tokio::process::Command::new("sh");
+        shell.arg("-c").arg(command);
+        shell
+    };
+    shell
+}
+
+/// The headers a helper printed: one JSON object of strings, or one
+/// `Name: value` per line. Errors never quote the output, which holds
+/// credentials.
+pub(crate) fn parse_helper_headers(printed: &str) -> anyhow::Result<HashMap<String, String>> {
+    let printed = printed.trim();
+    if printed.is_empty() {
+        anyhow::bail!("headers_helper printed no headers");
+    }
+    if printed.starts_with('{') {
+        let parsed = serde_json::from_str::<HashMap<String, String>>(printed);
+        return parsed.map_err(|_| {
+            anyhow::anyhow!("headers_helper printed JSON that is not an object of strings")
+        });
+    }
+    let mut headers = HashMap::new();
+    for line in printed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        let pair = line
+            .split_once(':')
+            .map(|(name, value)| (name.trim(), value.trim()));
+        let Some((name, value)) = pair.filter(|(name, _)| !name.is_empty()) else {
+            anyhow::bail!("headers_helper printed a line that is not `Name: value`");
+        };
+        headers.insert(name.to_string(), value.to_string());
+    }
+    Ok(headers)
+}
+
 /// Add a stored OAuth bearer (`whycodes mcp login`) to a remote server's
 /// headers, unless the config already sets `Authorization`.
 pub(crate) async fn with_oauth_header(
@@ -351,6 +471,8 @@ pub(crate) async fn with_oauth_header(
 pub(crate) fn connect_hint(server: &str, error: &str) -> String {
     if error.contains("401") {
         format!("run `whycodes mcp login {server}`")
+    } else if error.contains("headers_helper") {
+        "run the server's `headers_helper` command in a terminal to see what it prints".into()
     } else if error.contains("failed to spawn") {
         "install the program, or put its full path in `command`".into()
     } else if error.contains("no answer within") {
