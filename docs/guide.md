@@ -1478,6 +1478,14 @@ or a `+refspec`), `git push --delete`, `kubectl delete`, `terraform destroy`,
 `cargo publish` / `npm publish` without `--dry-run`. `git stash clear`,
 `git branch -D` and `git reflog expire` are `caution`.
 
+A command handed to a Windows shell is read like one handed to `sh -c`:
+`powershell -Command "Remove-Item -Recurse -Force ~"`, `pwsh -c "…"` and
+`cmd /c "rd /s /q %USERPROFILE%"` are refused the way `rm -rf ~` is.
+`Remove-Item` (`ri`), `del`, `erase` and `rd` count as deletes, with
+`-Recurse` / `-Force` and `/s` / `/q` as their flags. An encoded PowerShell
+command cannot be read and prompts. `Format-Volume`, `Clear-Disk`,
+`Initialize-Disk` and `Remove-Partition` are `catastrophic`.
+
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:
 
