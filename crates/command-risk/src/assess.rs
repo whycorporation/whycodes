@@ -310,14 +310,12 @@ fn assess_segment(
         {
             assess_delete("a command built by substitution", &args, project, home)
         }
-        _ if WINDOWS_DELETES.contains(&windows_name(command).as_str()) => {
+        _ if is_windows_name(command, WINDOWS_DELETES) => {
             assess_delete(command, &args, project, home)
         }
-        _ if POWERSHELLS.contains(&windows_name(command).as_str()) => {
-            assess_powershell(&args, project, home)
-        }
-        _ if windows_name(command) == "cmd" => assess_cmd(&args, project, home),
-        _ if DISK_CMDLETS.contains(&windows_name(command).as_str()) => Assessment::at(
+        _ if is_windows_name(command, POWERSHELLS) => assess_powershell(&args, project, home),
+        _ if is_windows_name(command, &["cmd"]) => assess_cmd(&args, project, home),
+        _ if is_windows_name(command, DISK_CMDLETS) => Assessment::at(
             RiskLevel::Catastrophic,
             format!("`{command}` erases or repartitions a disk"),
         ),
@@ -406,19 +404,16 @@ const DISK_CMDLETS: &[&str] = &[
     "remove-partition",
 ];
 
-/// A command name as Windows reads it: any letter case, `.exe` optional.
-fn windows_name(command: &str) -> String {
-    let lower = command.to_ascii_lowercase();
-    lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
+/// A command name as Windows reads it: in any letter case. The `.exe` is
+/// already gone ([`Segment::command`]).
+fn is_windows_name(command: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| command.eq_ignore_ascii_case(name))
 }
 
 /// A cmd switch such as `/s` or `/q`: a slash and one letter. For the
 /// commands that take them it is not a path to delete.
 fn is_cmd_switch(command: &str, arg: &str) -> bool {
-    let takes_switches = matches!(
-        windows_name(command).as_str(),
-        "rd" | "rmdir" | "del" | "erase"
-    );
+    let takes_switches = is_windows_name(command, &["rd", "rmdir", "del", "erase"]);
     let mut chars = arg.chars();
     let slash_letter =
         chars.next() == Some('/') && chars.next().is_some_and(|c| c.is_ascii_alphabetic());
@@ -464,10 +459,42 @@ fn assess_delete(command: &str, args: &[&Word], project: &Path, home: Option<&Pa
     }
 }
 
+/// The commands [`written_paths`] knows a destination for.
+macro_rules! WRITERS {
+    () => {
+        "cp" | "install"
+            | "ln"
+            | "rsync"
+            | "scp"
+            | "tee"
+            | "touch"
+            | "sed"
+            | "perl"
+            | "curl"
+            | "wget"
+            | "tar"
+            | "unzip"
+    };
+}
+
 /// The files a segment writes that are named on its command line: every
 /// redirect target, and what the command itself writes (`cp`'s destination,
 /// `tee`'s files, `curl -o`'s file, …).
 fn written_paths(segment: &Segment) -> Vec<&str> {
+    let command = segment.command().unwrap_or_default();
+    let writer = matches!(command, WRITERS!());
+    let redirects = segment.words.iter().any(|w| tokenize::is_redirect(&w.text));
+    if !writer && !redirects {
+        return Vec::new();
+    }
+    if !writer {
+        // Only redirect targets: the word after each operator.
+        let pairs = segment
+            .words
+            .windows(2)
+            .filter(|pair| tokenize::is_redirect(&pair[0].text));
+        return pairs.map(|pair| pair[1].text.as_str()).collect();
+    }
     let words: Vec<&str> = segment.words.iter().map(|w| w.text.as_str()).collect();
     let after = |flags: &[&str]| {
         let at = words.iter().position(|w| flags.contains(w));
@@ -486,7 +513,7 @@ fn written_paths(segment: &Segment) -> Vec<&str> {
     let in_place = words
         .iter()
         .any(|w| w.starts_with("-i") || *w == "--in-place");
-    match segment.command().unwrap_or_default() {
+    match command {
         "cp" | "install" | "ln" | "rsync" | "scp" => written.extend(operands.last()),
         "tee" | "touch" => written.extend(operands),
         "sed" | "perl" if in_place => written.extend(operands),
@@ -527,7 +554,7 @@ fn assess_xargs_delete(
     home: Option<&Path>,
 ) -> Assessment {
     let command = segment.command().unwrap_or_default();
-    if !segment.fed_by_xargs() || !matches!(command, "rm" | "rmdir" | "shred") {
+    if !matches!(command, "rm" | "rmdir" | "shred") || !segment.fed_by_xargs() {
         return Assessment::safe();
     }
     let Some(find) = previous.filter(|p| p.command() == Some("find")) else {
@@ -1536,6 +1563,7 @@ mod tests {
             "touch ~/.hushlogin",
             "rsync -a conf/ ~/.config/app/",
             "echo x 2>> /etc/motd",
+            "tee notes.txt > ~/.profile",
             "cp tool.exe C:/Windows/System32/tool.exe",
             "cp tool.exe '/c/Program Files/App/tool.exe'",
         ] {
@@ -1560,6 +1588,7 @@ mod tests {
             "tar -xzf a.tgz",
             "touch notes.txt",
             "cp a.txt .config/b.txt",
+            "cp a.txt /work/proj/.config/b.txt",
             "tee build.log",
         ] {
             assert_eq!(level(cmd), RiskLevel::Safe, "{cmd}");

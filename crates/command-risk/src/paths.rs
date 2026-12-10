@@ -329,6 +329,12 @@ const CONFIG_ROOTS: &[&str] = &[
 /// how the account or the machine behaves after the command is over. Paths
 /// inside the project never count, wherever the project lives.
 pub fn is_config_location(raw: &str, project: &Path, home: Option<&Path>) -> bool {
+    // A plain relative path that never climbs stays in the project: skip
+    // the normalisation below for the common `> out.txt`.
+    let anchored = raw.starts_with(['/', '~', '$', '%']) || raw.contains(':');
+    if !anchored && !raw.contains("..") {
+        return false;
+    }
     let expanded = expand(raw, home);
     if has_unresolved_variable(&expanded) {
         return false;
