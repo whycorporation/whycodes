@@ -153,7 +153,7 @@ fn rule_text(path: &Path, text: &str) -> String {
     let scope = header_value(header, "globs").or_else(|| header_value(header, "applyTo"));
     let scoped = scope.is_some_and(|globs| !matches!(globs, "**" | "**/*" | "*"));
     let on_demand = match header_value(header, "alwaysApply") {
-        Some(always) => always == "false",
+        Some(always) => always.eq_ignore_ascii_case("false"),
         None => scoped,
     };
     if !on_demand {

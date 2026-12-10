@@ -259,7 +259,7 @@ fn scoped_rules_are_named_and_always_rules_lose_their_header() {
         "---\ndescription: \"SQL migrations\"\nglobs: db/**/*.sql\nalwaysApply: false\n---\nNEVER-LOADED body\n",
     );
     write("c-globs.mdc", "---\nglobs: '*.tsx'\n---\nReact body\n");
-    write("d-bare.mdc", "---\nalwaysApply: false\n---\nBare body\n");
+    write("d-bare.mdc", "---\nalwaysApply: False\n---\nBare body\n");
     write(
         "e-open.mdc",
         "---\nglobs: **\ndescription:\n---\nEverywhere body\n",
