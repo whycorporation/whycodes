@@ -3526,3 +3526,17 @@ Follow-up 2026-09-13: `RUNNER_TEMP` + `rm -rf` also threw away instrumented rlib
 **Fix:** `build.rs` passes `/STACK:8388608` to the MSVC linker for the `whycodes` binary. It is a reserve: pages are committed as they are touched, so start-up time and idle memory do not change.
 
 **Prevention:** Run the cli tests on a Windows host now and then; CI is Linux only and cannot see this. The same host run found tests written in `sh` syntax for code that goes through `cmd.exe` (`whycodes-skill` plugin tests, `run_shell_capture`), an upgrade test that always built a `tar.gz` (the Windows asset is a zip), an LSP test that needed `rust-analyzer` to be absent, and two test modules in `whycodes-import` guarding `WHYCODES_HOME` with different locks.
+
+## Headless TUI tests hung when nobody read the terminal
+
+**Date:** 2026-12-10 · **Area:** `crates/tui` `run/mod.rs` `print_session_summary`
+
+**Symptom:** `cargo test -p whycodes-tui` from a shell whose terminal was not being read (a background job, a wrapper that captures output) passed once and then hung on the next run: eight `run_headless_*` tests "running for over 60 seconds", 0% CPU, and `HEADLESS_RUN_TIMEOUT` never fired. Running the tui and cli tests in one invocation hung the same way.
+
+**JSONL / crash:** none.
+
+**Root cause:** `print_session_summary` writes the exit summary to the controlling console (`/dev/tty`) so it lands in the scrollback even when stdout is captured. Scripted runs called it too: every headless test wrote a few hundred bytes to the developer's terminal, past the test harness's capture. With no reader the terminal's buffer filled after about thirty tests, and the next `write` blocked. It is a blocking call on the test's own thread, so the tokio timeout around the run could not fire.
+
+**Fix:** `print_session_summary(summary, on_console)` opens the console only when the run drew on it (`!headless`). A scripted run prints to stdout, which the harness captures.
+
+**Prevention:** Test code paths must not open `/dev/tty` / `CONOUT$` for writing. To see where a silent test binary sleeps: start it under `gdb -batch -ex run -ex "thread apply all bt 30"` and send it SIGINT (attaching later is refused when `ptrace_scope` is 1); `/proc/<pid>/task/*/wchan` tells a socket wait from a lock wait without a debugger.

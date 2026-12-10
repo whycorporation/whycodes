@@ -1479,7 +1479,7 @@ pub async fn run(opts: TuiRunOptions) -> anyhow::Result<TuiExit> {
     let summary =
         rt.session
             .format_exit_summary(session_started.elapsed(), &model_label, "whycodes");
-    print_session_summary(&summary);
+    print_session_summary(&summary, !headless);
 
     whycodes_core::logging::emit(
         "whycodes_tui",
@@ -1515,8 +1515,15 @@ fn event_forces_redraw(ev: &Event) -> bool {
 /// The TUI draws on the controlling console; after restore, prefer that same
 /// device so the lines land in the real terminal scrollback even when stdout
 /// is captured. Fall back to stdout, then stderr.
-fn print_session_summary(summary: &str) {
-    if let Some(mut tty) = open_controlling_console()
+///
+/// A scripted run (`on_console == false`) never drew there, so it must not
+/// write there either: every headless test put its summary on the
+/// developer's terminal past the test harness's capture, and when nothing
+/// read that terminal the write blocked the whole test binary once its
+/// buffer was full.
+fn print_session_summary(summary: &str, on_console: bool) {
+    let console = on_console.then(open_controlling_console).flatten();
+    if let Some(mut tty) = console
         && writeln!(tty, "{summary}").is_ok()
         && tty.flush().is_ok()
     {
