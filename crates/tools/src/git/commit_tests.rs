@@ -141,6 +141,25 @@ async fn commit_all_push_and_error_paths() {
         )
         .await;
     assert!(bad_add.is_error, "{}", bad_add.content);
+
+    // `-A` is a file name here, not "stage everything".
+    std::fs::write(
+        dir.path().join("untracked.txt"),
+        "x
+",
+    )
+    .unwrap();
+    let option = t
+        .execute(json!({"message": "x", "files": ["-A"]}), &ctx)
+        .await;
+    assert!(option.is_error, "{}", option.content);
+    let staged = Command::new("git")
+        .args(["diff", "--cached", "--name-only"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let staged = String::from_utf8_lossy(&staged.stdout);
+    assert!(!staged.contains("untracked.txt"), "{staged}");
 }
 
 #[tokio::test]

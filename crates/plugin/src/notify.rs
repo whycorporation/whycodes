@@ -48,12 +48,21 @@ impl NotifyPayload {
 
 /// Fire-and-forget send. No-op when the event is disabled or no channel is set.
 pub fn spawn_notify(cfg: NotifyConfig, payload: NotifyPayload) {
+    drop(spawn_notify_task(cfg, payload));
+}
+
+/// [`spawn_notify`] with the task's handle, for a caller that waits for the
+/// send to finish (tests). `None` when the event is disabled.
+fn spawn_notify_task(
+    cfg: NotifyConfig,
+    payload: NotifyPayload,
+) -> Option<tokio::task::JoinHandle<()>> {
     if !cfg.enabled_for(payload.event) {
-        return;
+        return None;
     }
-    tokio::spawn(async move {
+    Some(tokio::spawn(async move {
         send_notify(&cfg, &payload).await;
-    });
+    }))
 }
 
 /// Awaited send (tests). Logs per-channel failures; never panics.
@@ -500,20 +509,33 @@ mod tests {
         // Exercises the spawned production path end-to-end: spawn_notify →
         // send_notify → Discord POST against the loopback mock (allowed
         // under cfg(test)).
-        let (url, captured) = capture_post("HTTP/1.1 204 No Content");
+        //
+        // The test waits on the mock server itself. Polling for the request
+        // (check, sleep, check) ran different lines depending on how fast
+        // the request arrived, and this file is under a 100% line floor.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock HTTP");
+        let url = format!("http://{}/hook", listener.local_addr().expect("addr"));
+        let server = tokio::task::spawn_blocking(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).expect("read");
+            let reply = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream.write_all(reply.as_bytes()).expect("write");
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
         let cfg = NotifyConfig {
             on: vec!["need_input".into()],
             discord_webhook: Some(url),
             ..NotifyConfig::default()
         };
-        spawn_notify(cfg, NotifyPayload::need_input("t", "b", None));
-        for _ in 0..50 {
-            if !captured.lock().expect("lock").is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        let raw = captured.lock().expect("lock").clone();
+        let sent = spawn_notify_task(cfg, NotifyPayload::need_input("t", "b", None));
+        // Wait for the send itself too: when the runtime ended under it, the
+        // task's last line was left unrun on some runs.
+        sent.expect("enabled").await.expect("send task");
+        let served = tokio::time::timeout(Duration::from_secs(10), server).await;
+        let raw = served
+            .expect("the webhook was never called")
+            .expect("mock server");
         assert!(raw.contains("\"content\""), "{raw}");
     }
 

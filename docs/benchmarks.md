@@ -1174,6 +1174,37 @@ here-document scripts for every line, about 1 µs of fixed cost. It runs
 once per `bash` call, ahead of a process spawn of ~10 ms, and the 200-char
 case is 40× under its 1 ms budget, so it is left as is.
 
+### Re-measure, 2026-12-10: `assess` after the stricter risk rules
+
+Same Windows machine, default criterion settings, `cargo bench -p
+whycodes-command-risk`. Between v0.6.41 and this run the gate learned to
+follow `cd`, to read commands handed to PowerShell and `cmd`, to look
+through more wrappers, and to check writes to account and system
+configuration (#566, #576 to #584). #585 then took the allocations those
+rules added off the common path.
+
+| Case | v0.6.41 | before #585 | after #585 |
+|---|---|---|---|
+| safe short (`ls -la`) | 2.21 µs | 2.80 µs | **1.93 µs** |
+| safe build (`cargo test …`) | 3.18 µs | 3.62 µs | 3.60 µs |
+| caution / destructive / catastrophic | 4.49 / 5.13 / 3.57 µs | 5.05 / 5.65 / 3.85 µs | 5.12 / **4.77** / 3.58 µs |
+| pipeline with a redirect | 8.96 µs | 12.2 µs | 10.1 µs |
+| typical 200 chars (starts with `cd`) | 17.8 µs | 28.7 µs | 24.7 µs |
+| assignment + heredoc | 15.3 µs | 20.7 µs | 16.3 µs |
+| `assess_chain` 1 / 10 / 50 segments | 6.06 / 57.4 / 284 µs | 7.32 / 67.0 / 350 µs | 6.48 / 59.8 / 301 µs |
+
+Short commands are back at or under v0.6.41. The 200-character case stays
+about 40% above it: it starts with `cd`, so every later segment that names
+a path, redirects or runs `git` is now read from the new directory. That
+is the work the rule exists to do, and the case is 40× under the 1 ms
+budget its benchmark states.
+
+The same session, release build on Windows (`scripts/bench_startup.py
+--runs 20`): `--version` 7.8 ms median / 9.5 ms p95, `--help` 8.3 ms,
+`config show` 19.9 ms. The binary is 29.70 MB against 30.11 MB for
+v0.6.41 built on the same machine: the stricter rules cost no size, and
+dropping four unused dependencies (#571) gave 0.4 MB back.
+
 ## Time to first frame, and idle redraws
 
 Added 2026-07-31. These are the two numbers a process-level benchmark cannot

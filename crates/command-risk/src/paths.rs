@@ -159,6 +159,13 @@ fn is_windows_absolute(path: &Path) -> bool {
     b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == ':' && (b[2] == '\\' || b[2] == '/')
 }
 
+/// A drive letter and a colon, with or without trailing separators.
+fn is_bare_drive(text: &str) -> bool {
+    let mut chars = text.trim_end_matches(['/', '\\']).chars();
+    let letter = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    letter && chars.next() == Some(':') && chars.next().is_none()
+}
+
 fn as_comparable(path: &Path) -> String {
     let s = path.to_string_lossy().replace('\\', "/");
     let trimmed = s.trim_end_matches('/');
@@ -209,6 +216,23 @@ pub fn classify(raw: &str, project: &Path, home: Option<&Path>) -> PathScope {
     // A glob stands for everything under its parent, so `/*` is `/`.
     let expanded = strip_glob_tail(&expanded);
 
+    // `~alice` is another account's home directory, wherever the system
+    // keeps it; a path inside it is at least outside the project.
+    if let Some(account) = other_account(&expanded) {
+        let whole = !account.trim_end_matches(['/', '\\']).contains(['/', '\\']);
+        return if whole {
+            PathScope::Catastrophic
+        } else {
+            PathScope::Outside
+        };
+    }
+
+    // `C:` (also what `C:\*` leaves) is drive-relative on Windows and a
+    // plain relative name elsewhere. Either way the command means the drive.
+    if is_bare_drive(&expanded) {
+        return PathScope::Catastrophic;
+    }
+
     let path = PathBuf::from(&expanded);
     let normalized = normalize(&path, project);
     let cmp = as_comparable(&normalized);
@@ -252,6 +276,17 @@ pub fn classify(raw: &str, project: &Path, home: Option<&Path>) -> PathScope {
     }
 }
 
+/// `~alice` or `~alice/rest`: the part after the tilde, when the tilde is
+/// followed by an account name. `~` and `~/x` are the current user's.
+fn other_account(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix('~')?;
+    let named = rest
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    named.then_some(rest)
+}
+
 /// Drop a trailing glob component, so a path is judged by the directory the
 /// glob expands within: `/*` is `/`, `~/*` is `~`, `target/*` is `target`.
 fn strip_glob_tail(path: &str) -> String {
@@ -267,6 +302,58 @@ fn strip_glob_tail(path: &str) -> String {
         };
     }
     path.to_string()
+}
+
+/// System directories whose contents configure the machine. Not every
+/// protected prefix: `/var`, `/opt`, `/tmp` and other users' homes hold
+/// data and scratch files that commands write all the time.
+const CONFIG_ROOTS: &[&str] = &[
+    "/etc",
+    "/bin",
+    "/boot",
+    "/lib",
+    "/sbin",
+    "/usr",
+    "/root",
+    "/system",
+    "/library",
+    "c:/windows",
+    "c:/program files",
+    "c:/program files (x86)",
+    "c:/programdata",
+];
+
+/// True when `raw` names account or system configuration: a dot entry
+/// directly in the home directory (`~/.ssh/authorized_keys`, `~/.bashrc`,
+/// `~/.config/…`) or anything under [`CONFIG_ROOTS`]. A write there changes
+/// how the account or the machine behaves after the command is over. Paths
+/// inside the project never count, wherever the project lives.
+pub fn is_config_location(raw: &str, project: &Path, home: Option<&Path>) -> bool {
+    // A plain relative path that never climbs stays in the project: skip
+    // the normalisation below for the common `> out.txt`.
+    let anchored = raw.starts_with(['/', '~', '$', '%']) || raw.contains(':');
+    if !anchored && !raw.contains("..") {
+        return false;
+    }
+    let expanded = expand(raw, home);
+    if has_unresolved_variable(&expanded) {
+        return false;
+    }
+    let normalized = normalize(&PathBuf::from(&expanded), project);
+    let cmp = as_comparable(&normalized).to_ascii_lowercase();
+    let cmp = msys_drive(&cmp).unwrap_or(cmp);
+    let under = |root: &str| {
+        cmp.strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let project_cmp = as_comparable(project).to_ascii_lowercase();
+    if cmp == project_cmp || under(&project_cmp) {
+        return false;
+    }
+    let home_cmp = home.map(|h| as_comparable(h).to_ascii_lowercase());
+    let in_home = home_cmp.and_then(|h| cmp.strip_prefix(&h).map(str::to_string));
+    let dot_entry = in_home.is_some_and(|rest| rest.starts_with("/."));
+    dot_entry || CONFIG_ROOTS.iter().any(|root| cmp == *root || under(root))
 }
 
 /// True when the argument looks like a path rather than a flag.
@@ -342,6 +429,14 @@ mod tests {
     fn drive_roots_are_catastrophic() {
         assert_eq!(c(r"C:\"), PathScope::Catastrophic);
         assert_eq!(c("D:/"), PathScope::Catastrophic);
+        // A bare drive and a glob over one mean the drive on every host.
+        assert_eq!(c("C:"), PathScope::Catastrophic);
+        assert_eq!(c(r"C:\*"), PathScope::Catastrophic);
+        assert_eq!(c("d:/*"), PathScope::Catastrophic);
+        // A file with a colon in its name is not a drive.
+        assert!(!is_bare_drive("ab:"));
+        assert!(!is_bare_drive("c:notes"));
+        assert!(!is_bare_drive(":"));
     }
 
     #[test]

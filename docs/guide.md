@@ -1282,7 +1282,10 @@ old tool outputs longer than 2,048 characters are saved whole under
 `.whycodes/scratch/artifacts/<tool_call_id>.txt` and the transcript keeps
 their first 400 characters plus a `read` pointer, so the model can look the
 output up instead of running the tool again; what is left is shaken to 512
-characters when the session is still hot.
+characters when the session is still hot. A fresh output over 32,768
+characters is cut to its head and tail; its whole body is saved to the same
+directory and the line that marks the cut names the file, so the part left
+out can be read or searched there.
 
 Stream rules abort a draft mid-token when the streamed output matches a
 regex, then inject the hint and retry the step. The draft is never added to
@@ -1478,9 +1481,55 @@ or a `+refspec`), `git push --delete`, `kubectl delete`, `terraform destroy`,
 `cargo publish` / `npm publish` without `--dry-run`. `git stash clear`,
 `git branch -D` and `git reflog expire` are `caution`.
 
+A command handed to a Windows shell is read like one handed to `sh -c`:
+`powershell -Command "Remove-Item -Recurse -Force ~"`, `pwsh -c "…"` and
+`cmd /c "rd /s /q %USERPROFILE%"` are refused the way `rm -rf ~` is.
+`Remove-Item` (`ri`), `del`, `erase` and `rd` count as deletes, with
+`-Recurse` / `-Force` and `/s` / `/q` as their flags. An encoded PowerShell
+command cannot be read and prompts. `Format-Volume`, `Clear-Disk`,
+`Initialize-Disk` and `Remove-Partition` are `catastrophic`.
+
+The same level covers deletes in a cloud or on a registry, and stopping
+the machine: `gh … delete`, `aws s3 rm --recursive` / `rb` and any
+`delete-*` / `terminate-*` call, `gcloud` / `az … delete`, `helm uninstall`,
+`docker compose down -v`, `dropdb`, `redis-cli FLUSHALL`, `cargo yank`,
+`npm unpublish`, `shutdown`, `reboot`.
+
+`find … | xargs rm` is judged by the search roots of the `find`, as
+`find -delete` is: under `/` or the home directory it is refused, outside
+the project it prompts, inside it is `caution`.
+
+A write to account or system configuration prompts whether it overwrites or
+only appends: a dot entry in the home directory (`~/.ssh/authorized_keys`,
+`~/.bashrc`, `~/.config/…`) or a file under `/etc`, `/usr`, `/bin`,
+`C:\Windows` and the like. That covers redirects (`>`, `>>`) and the files
+`cp`, `install`, `ln`, `tee`, `touch`, `sed -i`, `curl -o`, `wget -O`,
+`tar -C`, `unzip -d` and `rsync` write. Reading those files, and writing
+anywhere else outside the project such as `/tmp`, is unchanged.
+
+A script handed to an interpreter (`python -c`, `node -e`, `perl -e`,
+`ruby -e`, `php -r`) is not shell, so its targets cannot be classified. A
+literal one that calls a delete (`shutil.rmtree`, `os.remove`,
+`fs.rmSync`, `unlink`, `rm_rf`, …) prompts; other literal scripts run.
+
 The command is parsed as shell, not matched as text, so the level follows
 what would actually run:
 
+- A `cd` earlier in the line is followed: `cd ~ && rm -rf .` and
+  `cd / ; rm -rf *` are refused like `rm -rf ~`, and `cd /tmp/work && rm -rf
+  build` prompts. After a `cd` that cannot be followed (`cd $DIR`, `cd -`,
+  `popd`) a relative target is unknown and prompts.
+- A command stored for later is assessed when it is stored:
+  `alias ls='rm -rf ~'`, `trap 'rm -rf ~' EXIT`.
+- `~alice` is another account's home directory and is refused like `~`.
+- `git reset --hard`, `git clean -f` and the like are `caution` in the
+  project and prompt when they run in another repository (`git -C <dir>`,
+  or after a `cd` out of the project).
+- Programs that run another command are looked through: `sudo`, `env`,
+  `timeout`, `xargs`, `busybox`, `setsid`, `strace`, `watch`, `flock`,
+  `pkexec`, `runuser`, and the string of `sh -c`, `su -c` and `script -c`.
+  Text piped into a shell is read as the script (`echo "rm -rf ~" | bash`);
+  a decoder piped into one (`base64 -d | sh`) cannot be read and prompts.
 - Variables assigned earlier in the line are followed: `DIR=/; rm -rf $DIR`,
   `d=~; rm -rf "$d"`, `X=~ rm -rf $X`, `export T=$HOME && rm -rf "$T"` and
   `for d in build ~; do rm -rf $d; done` are refused. A variable whose value
