@@ -1135,7 +1135,11 @@ impl Agent {
 
             session.record_edit_results(&tool_calls, &results);
             session.run_stats.record_tools(&tool_calls, &results);
-            session.add_tool_results(results);
+            // A result over the cap is cut; its whole body is kept on disk.
+            session.add_tool_results_with(
+                results,
+                &mut super::spill::artifact_store(session.project_path.clone()),
+            );
             if !nested.is_empty() {
                 session.add_agent_note(nested.trim_start());
             }
