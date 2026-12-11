@@ -8,6 +8,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # reqwest 0.13 was measured and declined in #575: +0.9 MB, a slower
+      # start, a C build (aws-lc-sys) and OS root certificates. Drop this
+      # when 0.12 gets an advisory or stops being maintained.
+      - dependency-name: "reqwest"
+        versions: [">=0.13"]
     groups:
       # The embedded shell pins these to one release line; bumping them one
       # at a time leaves the lock file with two copies of uucore.
