@@ -1282,7 +1282,10 @@ old tool outputs longer than 2,048 characters are saved whole under
 `.whycodes/scratch/artifacts/<tool_call_id>.txt` and the transcript keeps
 their first 400 characters plus a `read` pointer, so the model can look the
 output up instead of running the tool again; what is left is shaken to 512
-characters when the session is still hot.
+characters when the session is still hot. A fresh output over 32,768
+characters is cut to its head and tail; its whole body is saved to the same
+directory and the line that marks the cut names the file, so the part left
+out can be read or searched there.
 
 Stream rules abort a draft mid-token when the streamed output matches a
 regex, then inject the hint and retry the step. The draft is never added to

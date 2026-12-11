@@ -226,11 +226,17 @@ fn spill_body(
     id: &str,
     store: &mut dyn FnMut(&str, &str) -> Option<String>,
 ) -> Option<String> {
-    if text.chars().count() <= TOOL_RESULT_PRUNE_CHARS || text.contains(SPILL_MARK) {
+    let total = text.chars().count();
+    if total <= TOOL_RESULT_PRUNE_CHARS {
         return None;
     }
-    let pointer = store(id, text)?;
-    let total = text.chars().count();
+    // A fresh result that was cut with its full output saved keeps that
+    // pointer; `hidden` is what the cut left out, `mark` the cut's own line.
+    let (pointer, hidden, mark) = match saved_pointer(text) {
+        Some((pointer, hidden, mark)) => (pointer.to_string(), hidden, mark),
+        None if text.contains(SPILL_MARK) => return None,
+        None => (store(id, text)?, 0, 0),
+    };
     let head: String = text
         .chars()
         .take(SPILL_KEEP_CHARS - SPILL_TAIL_CHARS)
@@ -241,10 +247,24 @@ fn spill_body(
         Some((_, rest)) if !rest.is_empty() => rest,
         _ => tail.as_str(),
     };
-    let omitted = total - head.chars().count() - tail.chars().count();
+    let omitted = total - head.chars().count() - tail.chars().count() - mark + hidden;
     Some(format!(
         "{head}\n[{omitted} more chars; {SPILL_MARK}{pointer}]\n{tail}"
     ))
+}
+
+/// The pointer in the `[N chars omitted; full output saved: <pointer>]` line
+/// of a fresh result cut by [`cap_tool_text_head_tail`], with `N` and the
+/// line's length in chars.
+fn saved_pointer(text: &str) -> Option<(&str, usize, usize)> {
+    let key = format!(" chars omitted; {SPILL_MARK}");
+    let at = text.find(&key)?;
+    let open = text[..at].rfind("\n[")?;
+    let hidden: usize = text[open + 2..at].parse().ok()?;
+    let rest = &text[at + key.len()..];
+    let close = rest.find("]\n")?;
+    let mark = text[open..at + key.len() + close + 2].chars().count();
+    Some((&rest[..close], hidden, mark))
 }
 
 /// Cap a tool result string; no-op when already under the limit.
@@ -264,7 +284,16 @@ const OMITTED_MARK_RESERVE: usize = 32;
 /// error, the exit code), and a head-only cut handed the model everything
 /// but that. The result is at most [`TOOL_RESULT_MAX_CHARS`] chars, so the
 /// later head-only passes leave it alone until it is old.
-fn cap_tool_text_head_tail(text: String) -> String {
+///
+/// The whole body goes to `store(id, body) -> Some(pointer)` first, and the
+/// line that marks the cut names the pointer: what was left out can be read
+/// or searched there instead of running the tool again. A `store` that
+/// declines leaves the plain mark.
+fn cap_tool_text_head_tail(
+    text: String,
+    id: &str,
+    store: &mut dyn FnMut(&str, &str) -> Option<String>,
+) -> String {
     if text.len() <= TOOL_RESULT_MAX_CHARS {
         return text;
     }
@@ -272,10 +301,13 @@ fn cap_tool_text_head_tail(text: String) -> String {
     if total <= TOOL_RESULT_MAX_CHARS {
         return text;
     }
-    let tail_chars = TOOL_RESULT_MAX_CHARS - TOOL_RESULT_HEAD_CHARS - OMITTED_MARK_RESERVE;
+    let saved = store(id, &text).map(|pointer| format!("; {SPILL_MARK}{pointer}"));
+    let saved = saved.unwrap_or_default();
+    let reserve = OMITTED_MARK_RESERVE + saved.chars().count();
+    let tail_chars = TOOL_RESULT_MAX_CHARS - TOOL_RESULT_HEAD_CHARS - reserve;
     let omitted = total - TOOL_RESULT_HEAD_CHARS - tail_chars;
     let mut out: String = text.chars().take(TOOL_RESULT_HEAD_CHARS).collect();
-    out.push_str(&format!("\n[{omitted} chars omitted]\n"));
+    out.push_str(&format!("\n[{omitted} chars omitted{saved}]\n"));
     out.extend(text.chars().skip(total - tail_chars));
     out
 }
@@ -1086,6 +1118,17 @@ impl Session {
 
     /// Add tool results (oversized bodies are capped for context economy).
     pub fn add_tool_results(&mut self, results: Vec<whycodes_core::types::ToolResult>) {
+        self.add_tool_results_with(results, &mut |_, _| None);
+    }
+
+    /// [`Self::add_tool_results`], with the whole body of a result that is
+    /// over the cap handed to `store(id, body) -> Some(pointer)`; the cut
+    /// then names the pointer.
+    pub fn add_tool_results_with(
+        &mut self,
+        results: Vec<whycodes_core::types::ToolResult>,
+        store: &mut dyn FnMut(&str, &str) -> Option<String>,
+    ) {
         for result in results {
             let content = if let Some((media, b64, preface)) =
                 split_whycodes_image_payload(&result.content)
@@ -1103,7 +1146,8 @@ impl Session {
                     },
                 ])
             } else {
-                MessageContent::Text(cap_tool_text_head_tail(result.content))
+                let id = result.tool_call_id.as_str();
+                MessageContent::Text(cap_tool_text_head_tail(result.content, id, store))
             };
             let tool_call_id = if result.tool_call_id.is_empty() {
                 whycodes_core::fallback_tool_call_id(self.messages.len())
@@ -3006,15 +3050,89 @@ mod tests {
     fn head_tail_cap_counts_chars_not_bytes() {
         // Over the cap in bytes, under it in chars: kept whole.
         let wide = "é".repeat(TOOL_RESULT_MAX_CHARS - 1);
-        assert_eq!(cap_tool_text_head_tail(wide.clone()), wide);
+        let mut none = |_: &str, _: &str| None;
+        assert_eq!(cap_tool_text_head_tail(wide.clone(), "t", &mut none), wide);
         // Over in chars: the cut lands on char boundaries.
         let wider = "é".repeat(TOOL_RESULT_MAX_CHARS + 100);
-        let out = cap_tool_text_head_tail(wider);
+        let out = cap_tool_text_head_tail(wider, "t", &mut none);
         assert!(out.chars().count() <= TOOL_RESULT_MAX_CHARS);
         assert!(out.starts_with('é') && out.ends_with('é'));
         assert!(out.contains(" chars omitted]"));
         // Short text is returned as is.
-        assert_eq!(cap_tool_text_head_tail("ok".into()), "ok");
+        assert_eq!(cap_tool_text_head_tail("ok".into(), "t", &mut none), "ok");
+    }
+
+    #[test]
+    fn a_capped_fresh_result_names_where_the_whole_output_is() {
+        let mut session = Session::new(test_project_path(), test_system_prompt());
+        let huge = format!(
+            "START\n{}\nfailures: case_77 panicked",
+            "a".repeat(TOOL_RESULT_MAX_CHARS + 5000)
+        );
+        let total = huge.chars().count();
+        let kept: std::cell::RefCell<Vec<(String, usize)>> = std::cell::RefCell::new(Vec::new());
+        let mut store = |id: &str, body: &str| {
+            kept.borrow_mut()
+                .push((id.to_string(), body.chars().count()));
+            Some(format!(".whycodes/scratch/artifacts/{id}.txt"))
+        };
+        session.add_tool_results_with(
+            vec![
+                whycodes_core::types::ToolResult {
+                    tool_call_id: "t1".into(),
+                    content: huge,
+                    is_error: true,
+                },
+                whycodes_core::types::ToolResult {
+                    tool_call_id: "t2".into(),
+                    content: "short".into(),
+                    is_error: false,
+                },
+            ],
+            &mut store,
+        );
+        // Only the result over the cap is stored, whole.
+        assert_eq!(*kept.borrow(), vec![("t1".to_string(), total)]);
+        let text = session.messages[0].content.as_text().unwrap().to_string();
+        assert!(text.starts_with("START\n") && text.ends_with("failures: case_77 panicked"));
+        let pointer = ".whycodes/scratch/artifacts/t1.txt";
+        let (before, after) = text
+            .split_once(&format!(" chars omitted; {SPILL_MARK}{pointer}]\n"))
+            .unwrap();
+        let (head, omitted) = before.rsplit_once("\n[").unwrap();
+        let omitted: usize = omitted.parse().unwrap();
+        // Head, tail and the omitted count add up to the whole output.
+        assert_eq!(
+            head.chars().count() + after.chars().count() + omitted,
+            total
+        );
+        assert!(text.chars().count() <= TOOL_RESULT_MAX_CHARS);
+        assert_eq!(session.truncate_large_tool_results(), 0);
+
+        // Once old, it shrinks around the same pointer without a second copy.
+        let spilled = spill_body(&text, "t1", &mut store).unwrap();
+        assert!(spilled.starts_with("START\n"), "{spilled}");
+        assert!(spilled.ends_with("failures: case_77 panicked"), "{spilled}");
+        let (before, after) = spilled
+            .split_once(&format!(" more chars; {SPILL_MARK}{pointer}]\n"))
+            .unwrap();
+        let (head, omitted) = before.rsplit_once("\n[").unwrap();
+        let omitted: usize = omitted.parse().unwrap();
+        assert_eq!(
+            head.chars().count() + after.chars().count() + omitted,
+            total
+        );
+
+        // Text that only quotes the mark is not a saved pointer: left alone.
+        for quoted in [
+            format!("{}const M: &str = \"{SPILL_MARK}\";", "q".repeat(3_000)),
+            format!("{} chars omitted; {SPILL_MARK}p]\n", "q".repeat(3_000)),
+            format!("{}\n[x chars omitted; {SPILL_MARK}p]\n", "q".repeat(3_000)),
+            format!("{}\n[7 chars omitted; {SPILL_MARK}p", "q".repeat(3_000)),
+        ] {
+            assert!(spill_body(&quoted, "q", &mut store).is_none(), "{quoted}");
+        }
+        assert_eq!(kept.borrow().len(), 1, "nothing was stored a second time");
     }
 
     #[test]
