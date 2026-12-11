@@ -35,7 +35,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: whycorporation/whycodes-landing
-          token: ${{ secrets.LANDING_GITHUB_TOKEN }}
+          # A read-only deploy key on the landing repository. The personal
+          # access token this replaced expired and every deploy since
+          # 2026-11-26 failed at this step; a deploy key has no expiry.
+          ssh-key: ${{ secrets.LANDING_DEPLOY_KEY }}
           path: landing
 
       # Self-hosted runner ships a broken bundled Node 24 `npm` (externals/node24:
