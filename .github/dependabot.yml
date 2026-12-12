@@ -14,6 +14,11 @@ updates:
       # when 0.12 gets an advisory or stops being maintained.
       - dependency-name: "reqwest"
         versions: [">=0.13"]
+      # walkdir 3 (#594): ignore, notify, syntect and the coreutils crates
+      # still use 2, so the bump only adds a second copy. Drop this when
+      # they move.
+      - dependency-name: "walkdir"
+        versions: [">=3"]
     groups:
       # The embedded shell pins these to one release line; bumping them one
       # at a time leaves the lock file with two copies of uucore.
