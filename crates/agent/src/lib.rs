@@ -26,6 +26,7 @@ mod reread;
 pub mod routing;
 pub mod side_turn;
 pub mod speculative_read;
+mod stall;
 pub mod steer;
 pub mod stream_rules;
 pub mod structured_output;

@@ -231,6 +231,9 @@ impl Agent {
         let mut cut_offs: u32 = 0;
         // A todo list was written this turn / the model was reminded of it.
         let (mut todos_written, mut todos_reminded) = (false, false);
+        // A tool ran this turn / a reply that announced a step was nudged.
+        let (mut tools_ran, mut stall_reminded) = (false, false);
+        let small_talk = turn_intent.intent == crate::intent::UserIntent::Trivial;
         // Mid-stream drop retry (`stream_retry_secs`): first drop + count.
         let mut stream_drop_t0: Option<Instant> = None;
         let mut stream_drops: usize = 0;
@@ -267,6 +270,7 @@ impl Agent {
             } else {
                 self.step_tools()
             };
+            let can_call_tools = !tools.is_empty();
             let tool_ctx = self.tool_context(session);
             if is_cancelled(&cancel) {
                 emit(&events, TurnEvent::Cancelled);
@@ -964,6 +968,25 @@ impl Agent {
                 continue;
             }
 
+            // "Now I'll run the tests:" and no tool call: the turn would end
+            // before the announced work. Nudge once, then accept the stop.
+            if tool_calls.is_empty()
+                && can_call_tools
+                && !stall_reminded
+                && crate::stall::announces_unfinished_step(&accumulated_text, tools_ran, small_talk)
+            {
+                stall_reminded = true;
+                crate::speculative_read::abort_all(&mut speculative_reads);
+                emit(
+                    &events,
+                    TurnEvent::Status(
+                        "Reply announced a step without doing it — continuing".into(),
+                    ),
+                );
+                session.add_agent_note(crate::stall::STALL_NOTE);
+                continue;
+            }
+
             if tool_calls.is_empty() {
                 crate::speculative_read::abort_all(&mut speculative_reads);
                 whycodes_core::logging::emit_sid(
@@ -989,6 +1012,7 @@ impl Agent {
                 );
                 break;
             }
+            tools_ran = true;
             todos_written |= tool_calls
                 .iter()
                 .any(|tc| matches!(tc.name.as_str(), "todowrite" | "todo"));
