@@ -174,8 +174,12 @@ jobs:
     # Independent of coverage/build so a runner pool can run them together.
     needs: lint
     env:
-      # One rustc per parallel job on the shared 4-vCPU host.
-      CARGO_BUILD_JOBS: 1
+      # Test is now the long pole on a PR: with one rustc it compiled for
+      # 20 of its 24 minutes (#599) while Coverage was done after 6.5 and
+      # Build (linux) is a no-op on PRs, leaving three of four vCPUs idle.
+      # Two rustc plus Coverage's three is a mild overlap on the shared
+      # 4-vCPU host, and this job has the host to itself once Coverage ends.
+      CARGO_BUILD_JOBS: 2
     # Pull requests only. The main ruleset requires branches to be up to
     # date before merging (strict status checks), so the tree that lands on
     # main is the tree this job already tested. Re-running it on push only
@@ -221,8 +225,9 @@ jobs:
     timeout-minutes: 30
     needs: lint
     env:
-      # Long pole (~22m cold). Test/Build stay at 1 rustc so overlap on the
-      # shared 4-vCPU host stays bounded; this job keeps 3 after they finish.
+      # ~6.5m warm (llvm-cov rlibs persist), ~22m cold. Test runs 2 rustc
+      # beside it on PRs and Build 1 on push, so the overlap on the shared
+      # 4-vCPU host stays bounded.
       CARGO_BUILD_JOBS: 3
     if: ${{ always() && needs.lint.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
