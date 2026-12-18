@@ -1159,6 +1159,8 @@ impl Agent {
 
             session.record_edit_results(&tool_calls, &results);
             session.run_stats.record_tools(&tool_calls, &results);
+            // A read that repeats an output still in context names it instead.
+            crate::reread::collapse_repeated_reads(&session.messages, &tool_calls, &mut results);
             // A result over the cap is cut; its whole body is kept on disk.
             session.add_tool_results_with(
                 results,

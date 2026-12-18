@@ -3981,3 +3981,41 @@ async fn a_short_answer_to_small_talk_is_not_nudged() {
         .expect("turn");
     assert_eq!(stall_notes(&session), 0);
 }
+
+#[tokio::test]
+async fn reading_an_unchanged_file_again_names_the_earlier_result() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big.txt"), "a line of text\n".repeat(200)).unwrap();
+    let read = |id: &str| {
+        vec![ScriptedStep::ToolCall {
+            id: id.into(),
+            name: "read".into(),
+            input: json!({"path": "big.txt"}),
+        }]
+    };
+    let agent = batched([
+        read("first"),
+        read("second"),
+        vec![ScriptedStep::Text("done".into())],
+    ]);
+    let mut session = session_at(dir.path(), "read big.txt twice");
+    agent
+        .run_turn(&mut session, "script", "m", "k", Some(8))
+        .await
+        .expect("turn");
+    let text_of = |id: &str| {
+        session
+            .messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id))
+            .and_then(|m| m.content.as_text())
+            .unwrap()
+            .to_string()
+    };
+    assert!(text_of("first").contains("a line of text"));
+    assert!(
+        text_of("second").contains("identical to the result of call first"),
+        "{}",
+        text_of("second")
+    );
+}
