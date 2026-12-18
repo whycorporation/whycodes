@@ -3932,3 +3932,52 @@ async fn a_stalled_stream_is_retried_like_a_dropped_one() {
     assert!(out.contains("after the stall"), "{out}");
     assert!(t0.elapsed() < std::time::Duration::from_secs(20));
 }
+
+fn stall_notes(session: &Session) -> usize {
+    session
+        .messages
+        .iter()
+        .filter(|m| m.content.as_text() == Some(crate::stall::STALL_NOTE))
+        .count()
+}
+
+#[tokio::test]
+async fn a_reply_that_announces_a_step_is_nudged_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = batched([
+        vec![ScriptedStep::Text("Now I'll run the tests:".into())],
+        vec![ScriptedStep::Text("Running them now:".into())],
+    ]);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut session = session_at(dir.path(), "fix the failing test");
+    let out = agent
+        .run_turn_with_events(&mut session, opts(Some(tx)))
+        .await
+        .expect("turn");
+    assert!(out.contains("Running them now"), "{out}");
+    assert_eq!(
+        stall_notes(&session),
+        1,
+        "nudged once, then the stop stands"
+    );
+    assert!(
+        drain_status(&mut rx)
+            .iter()
+            .any(|s| s.contains("announced a step without doing it")),
+    );
+}
+
+#[tokio::test]
+async fn a_short_answer_to_small_talk_is_not_nudged() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = scripted([ScriptedStep::Text("You're welcome, glad it helped.".into())]);
+    // A second message, so tools are offered and only the small-talk check
+    // keeps the short sentence from counting as an announcement.
+    let mut session = session_at(dir.path(), "rename the helper");
+    session.add_user_message("thanks");
+    agent
+        .run_turn(&mut session, "script", "m", "k", Some(8))
+        .await
+        .expect("turn");
+    assert_eq!(stall_notes(&session), 0);
+}
