@@ -76,6 +76,8 @@ struct IsolatedHome {
     prev_home: Option<std::ffi::OsString>,
     prev_skip_import: Option<std::ffi::OsString>,
     prev_ci: Option<std::ffi::OsString>,
+    /// `RUSTUP_HOME` / `CARGO_HOME` pinned to the real home (unix only).
+    pinned_toolchain: Vec<&'static str>,
 }
 
 /// Serializes tests that `chdir` (serve lock lives under `$CWD/.whycodes/`).
@@ -118,6 +120,21 @@ impl IsolatedHome {
         let prev_home = std::env::var_os("HOME");
         let prev_skip_import = std::env::var_os("WHYCODES_SKIP_IMPORT");
         let prev_ci = std::env::var_os("CI");
+        // rustup finds its toolchains under `$HOME` on unix. With `HOME` moved
+        // and the repo's rust-toolchain.toml in view, a `rustc --version`
+        // (`whycodes debug`) installed a whole toolchain into the temp home:
+        // ~20 s per test on macOS, and a download.
+        let mut pinned_toolchain = Vec::new();
+        if cfg!(unix)
+            && let Some(home) = prev_home.as_ref()
+        {
+            for (var, sub) in [("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")] {
+                if std::env::var_os(var).is_none() {
+                    unsafe { std::env::set_var(var, std::path::Path::new(home).join(sub)) };
+                    pinned_toolchain.push(var);
+                }
+            }
+        }
         unsafe { std::env::set_var("WHYCODES_HOME", dir.path()) };
         unsafe { std::env::set_var("HOME", dir.path()) };
         unsafe { std::env::set_var("WHYCODES_SKIP_IMPORT", "1") };
@@ -129,6 +146,7 @@ impl IsolatedHome {
             prev_home,
             prev_skip_import,
             prev_ci,
+            pinned_toolchain,
         }
     }
 
@@ -159,6 +177,9 @@ impl Drop for IsolatedHome {
         match &self.prev_ci {
             Some(v) => unsafe { std::env::set_var("CI", v) },
             None => unsafe { std::env::remove_var("CI") },
+        }
+        for var in &self.pinned_toolchain {
+            unsafe { std::env::remove_var(var) };
         }
     }
 }
@@ -2458,7 +2479,7 @@ async fn cmd_run_empty_prompt_and_missing_key() {
 #[tokio::test]
 async fn cmd_connect_unreachable_host() {
     let c = cli(None);
-    let err = cmd_connect(&c, "127.0.0.1:1", None).await;
+    let err = cmd_connect(&c, "127.0.0.1:0", None).await;
     assert!(err.is_err(), "{err:?}");
 }
 
@@ -2794,13 +2815,28 @@ async fn dispatch_generate_empty_prompt() {
 #[tokio::test]
 async fn cmd_generate_ollama_reaches_llm_and_fails() {
     let _home = IsolatedHome::new();
+    // A local Ollama that does not have the model: every call gets a 404,
+    // which is not retried. Nothing listening would cost the retry backoff
+    // on every call (and ~2 s per refused connect on Windows).
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    let chats = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&chats);
+    let server = tokio::spawn(serve_http1_loop(listener, usize::MAX, move |req| {
+        if req.starts_with("POST /api/chat") {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        (404, br#"{"error":"model 'tiny' not found"}"#)
+    }));
+    let prev_host = std::env::var_os("OLLAMA_HOST");
+    unsafe { std::env::set_var("OLLAMA_HOST", &host) };
     let mut c = cli(None);
     c.provider = Some("ollama".into());
     c.model = Some("tiny".into());
     c.plain = true;
     c.no_memory = true;
     c.no_auto_update = true;
-    let err = cmd_generate(
+    let one = cmd_generate(
         &c,
         &["say hi".into()],
         Some(1),
@@ -2809,8 +2845,7 @@ async fn cmd_generate_ollama_reaches_llm_and_fails() {
         false,
     )
     .await;
-    assert!(err.is_err(), "{err:?}");
-    let err = cmd_generate(
+    let many = cmd_generate(
         &c,
         &["one".into(), "two".into()],
         Some(1),
@@ -2819,9 +2854,17 @@ async fn cmd_generate_ollama_reaches_llm_and_fails() {
         false,
     )
     .await;
-    assert!(err.is_err(), "{err:?}");
-    let err = cmd_run(&c, Some("say hi"), Some(1), OutputFormat::Json, false).await;
-    assert!(err.is_err(), "{err:?}");
+    let run = cmd_run(&c, Some("say hi"), Some(1), OutputFormat::Json, false).await;
+    match prev_host {
+        Some(v) => unsafe { std::env::set_var("OLLAMA_HOST", v) },
+        None => unsafe { std::env::remove_var("OLLAMA_HOST") },
+    }
+    server.abort();
+    assert!(one.is_err(), "{one:?}");
+    assert!(many.is_err(), "{many:?}");
+    assert!(run.is_err(), "{run:?}");
+    let chats = chats.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(chats >= 4, "each prompt reached the chat API ({chats})");
 }
 
 #[tokio::test]
@@ -2863,7 +2906,7 @@ async fn dispatch_serve_and_connect_error_arms() {
     .await;
     let err = dispatch_command(
         &Commands::Connect {
-            addr: "127.0.0.1:1".into(),
+            addr: "127.0.0.1:0".into(),
             session: Some("s1".into()),
         },
         &c,
@@ -3165,7 +3208,7 @@ async fn dispatch_upgrade_and_web() {
 #[test]
 fn latest_release_url_env_override() {
     let _home = IsolatedHome::new();
-    unsafe { std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:9/latest") };
+    unsafe { std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:0/latest") };
     assert!(crate::upgrade::latest_release_url().contains("127.0.0.1"));
     unsafe { std::env::remove_var("WHYCODES_UPGRADE_LATEST_URL") };
     assert!(crate::upgrade::latest_release_url().contains("api.github.com"));
@@ -3868,7 +3911,7 @@ async fn cmd_connect_with_existing_session_id() {
 async fn after_tui_exit_upgrade_without_skip_hits_run() {
     let _home = IsolatedHome::new();
     unsafe { std::env::remove_var("WHYCODES_TEST_SKIP_UPGRADE") };
-    unsafe { std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:1/latest") };
+    unsafe { std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:0/latest") };
     after_tui_exit(whycodes_tui::TuiExit::Upgrade)
         .await
         .unwrap();
@@ -3922,7 +3965,7 @@ async fn async_main_tui_stub_and_error_path() {
     async_main(c).await.unwrap();
 
     let mut err_cli = cli(Some(Commands::Connect {
-        addr: "127.0.0.1:1".into(),
+        addr: "127.0.0.1:0".into(),
         session: None,
     }));
     err_cli.plain = true;
@@ -4485,7 +4528,7 @@ async fn connect_unreachable_includes_lock_hint() {
         },
     )
     .unwrap();
-    let err = cmd_connect(&cli(None), "127.0.0.1:1", None)
+    let err = cmd_connect(&cli(None), "127.0.0.1:0", None)
         .await
         .unwrap_err();
     drop(cwd);
@@ -5184,7 +5227,7 @@ fn complete_unreadable_config_falls_back() {
 #[tokio::test]
 async fn cmd_upgrade_error_prints_clone_hint() {
     let _home = IsolatedHome::new();
-    unsafe { std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:1/latest") };
+    unsafe { std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:0/latest") };
     cmd_upgrade().await.unwrap();
     unsafe { std::env::remove_var("WHYCODES_UPGRADE_LATEST_URL") };
 }
@@ -5197,7 +5240,7 @@ async fn dispatch_run_and_memory_and_upgrade() {
         std::env::set_var("WHYCODES_TEST_LLM", "ok");
         std::env::set_var("ANTHROPIC_API_KEY", "sk-test-dispatch");
         std::env::set_var("WHYCODES_TEST_SKIP_UPGRADE", "1");
-        std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:1/x");
+        std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:0/x");
     }
     let mut c = cli(None);
     c.plain = true;
@@ -5688,8 +5731,11 @@ fn remove_leftover_tolerates_a_missing_file() {
 
 #[test]
 fn replace_binary_parentless_errors() {
-    let err = crate::upgrade::replace_binary(std::path::Path::new("whycodes"), b"x");
-    let _ = err;
+    // A bare name has an empty parent and would install into the cwd; only
+    // a root has none.
+    let err = crate::upgrade::replace_binary(std::path::Path::new("/"), b"x")
+        .expect_err("a root has no parent directory");
+    assert!(err.to_string().contains("no parent directory"), "{err}");
 }
 
 #[tokio::test]
@@ -5795,8 +5841,19 @@ fn github_token_empty_is_none() {
     }
 }
 
+/// `mcp serve` reads the real stdin with a blocking read that a test's
+/// timeout cannot cancel. Under CI stdin is at EOF; from a terminal the test
+/// would wait for typing, so the serve calls are skipped there.
+fn stdin_is_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
+}
+
 #[tokio::test]
 async fn cmd_mcp_serve_returns_on_eof_stdin() {
+    if stdin_is_terminal() {
+        return;
+    }
     let _home = IsolatedHome::new();
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
@@ -5830,6 +5887,9 @@ async fn mcp_serve_uses_dot_when_cwd_is_unreadable() {
     std::fs::create_dir(&gone).unwrap();
     std::env::set_current_dir(&gone).unwrap();
     std::fs::remove_dir(&gone).unwrap();
+    if stdin_is_terminal() {
+        return;
+    }
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         cmd_mcp(&McpCmd::Serve {
@@ -6073,6 +6133,27 @@ fn pid_alive_init_or_denied() {
         ),
         "{probe:?}"
     );
+}
+
+/// A killed child nobody has reaped is a zombie: `kill(pid, 0)` still
+/// succeeds, but it holds no port, so a takeover must see it as gone.
+#[cfg(unix)]
+#[test]
+fn pid_alive_sees_an_unreaped_child_as_dead() {
+    use crate::cmd::lockfile::{PidProbe, pid_alive, signal_kill};
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn sleep");
+    let pid = child.id();
+    assert_eq!(pid_alive(pid), PidProbe::Alive);
+    signal_kill(pid).expect("SIGKILL");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while pid_alive(pid) != PidProbe::Dead && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(pid_alive(pid), PidProbe::Dead, "zombie {pid} seen as alive");
+    child.wait().expect("reap");
 }
 
 #[tokio::test]
@@ -6571,6 +6652,9 @@ async fn dispatch_mcp_serve_and_config_path() {
     )
     .await
     .unwrap();
+    if stdin_is_terminal() {
+        return;
+    }
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         dispatch_command(
@@ -6834,7 +6918,7 @@ async fn cmd_run_tui_upgrade_without_skip() {
     unsafe {
         std::env::set_var("WHYCODES_TEST_TUI", "upgrade");
         std::env::remove_var("WHYCODES_TEST_SKIP_UPGRADE");
-        std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:1/latest");
+        std::env::set_var("WHYCODES_UPGRADE_LATEST_URL", "http://127.0.0.1:0/latest");
     }
     let mut c = cli(None);
     c.plain = false;

@@ -743,22 +743,23 @@ pub(crate) static TEST_REPL_LINES: Mutex<Option<VecDeque<String>>> = Mutex::new(
 /// One REPL line. Tests can queue lines via [`install_test_repl_lines`];
 /// otherwise this is `stdin.read_line`. `Ok(0)` is EOF.
 pub(crate) fn read_repl_line(buf: &mut String) -> std::io::Result<usize> {
+    // Tests never read the terminal: without queued lines a prompt sees EOF
+    // instead of waiting for whoever ran `cargo test` to type something.
     #[cfg(test)]
     {
         let mut guard = TEST_REPL_LINES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(q) = guard.as_mut() {
-            match q.pop_front() {
-                Some(line) => {
-                    buf.push_str(&line);
-                    if !buf.ends_with('\n') {
-                        buf.push('\n');
-                    }
-                    return Ok(buf.len());
+        match guard.as_mut().and_then(|q| q.pop_front()) {
+            Some(line) => {
+                buf.push_str(&line);
+                if !buf.ends_with('\n') {
+                    buf.push('\n');
                 }
-                None => return Ok(0),
+                Ok(buf.len())
             }
+            None => Ok(0),
         }
     }
+    #[cfg(not(test))]
     std::io::stdin().read_line(buf)
 }
 
