@@ -184,13 +184,13 @@ async fn mcp_login_and_logout() {
     .unwrap_err();
     assert!(err.to_string().contains("local (stdio) server"), "{err}");
 
-    // Nothing listens on port 9: discovery finds no authorization server.
+    // Port 0 cannot be connected to: discovery finds no authorization server.
     cmd_mcp(&McpCmd::Add {
         name: "remote".into(),
         command: None,
         command_args: Vec::new(),
         args: None,
-        url: Some("http://127.0.0.1:9/mcp".into()),
+        url: Some("http://127.0.0.1:0/mcp".into()),
         transport: Some("http".into()),
         headers: vec![],
     })
@@ -199,7 +199,7 @@ async fn mcp_login_and_logout() {
     let config = Config::load_or_create().unwrap();
     assert_eq!(
         mcp_login_url(&config, "remote").unwrap(),
-        "http://127.0.0.1:9/mcp"
+        "http://127.0.0.1:0/mcp"
     );
     let err = cmd_mcp(&McpCmd::Login {
         name: "remote".into(),

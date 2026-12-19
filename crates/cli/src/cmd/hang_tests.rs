@@ -76,7 +76,7 @@ fn short_commands_are_debug_config_session() {
         cmd: crate::McpCmd::List,
     }))));
     assert!(!is_short_command(&cli(Some(Commands::Connect {
-        addr: "127.0.0.1:1".into(),
+        addr: "127.0.0.1:0".into(),
         session: None,
     }))));
     assert!(!is_short_command(&cli(Some(Commands::Auth {
