@@ -5731,8 +5731,11 @@ fn remove_leftover_tolerates_a_missing_file() {
 
 #[test]
 fn replace_binary_parentless_errors() {
-    let err = crate::upgrade::replace_binary(std::path::Path::new("whycodes"), b"x");
-    let _ = err;
+    // A bare name has an empty parent and would install into the cwd; only
+    // a root has none.
+    let err = crate::upgrade::replace_binary(std::path::Path::new("/"), b"x")
+        .expect_err("a root has no parent directory");
+    assert!(err.to_string().contains("no parent directory"), "{err}");
 }
 
 #[tokio::test]
