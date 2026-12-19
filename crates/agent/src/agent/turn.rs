@@ -225,6 +225,8 @@ impl Agent {
         // Autocompact circuit breaker: stop retrying after N ineffective passes.
         let mut compact_failures: u32 = 0;
         let mut compact_paused = false;
+        // The status for a context kept whole was shown this turn.
+        let mut context_kept_noted = false;
         let mut overflow_retries: u32 = 0;
         let mut harmony_retries: u32 = 0;
         // Steps in a row cut off at the output token limit.
@@ -324,60 +326,84 @@ impl Agent {
                                 tracing::info!(
                                     "compacting with the summary prepared before the threshold"
                                 );
-                                self.compact_with_summary(session, &summary).await
+                                super::compact::AutoCompact::Compacted(
+                                    self.compact_with_summary(session, &summary).await,
+                                )
                             }
                             None => {
-                                self.compact_session(session, provider_name, model, &api_key, None)
+                                self.auto_compact_session(session, provider_name, model, &api_key)
                                     .await
                             }
                         }
                     };
-                    let outcome = tokio::select! {
+                    let pass = tokio::select! {
                         biased;
                         _ = wait_until_cancelled(&cancel) => {
                             emit(&events, TurnEvent::Cancelled);
                             return Err(whycodes_core::Error::Agent("Cancelled".into()));
                         }
-                        outcome = compact => outcome,
+                        pass = compact => pass,
                     };
-                    if outcome.reduced() || outcome.dropped_messages() {
-                        emit(
-                            &events,
-                            TurnEvent::Status(format!(
-                                "Compacted context ({} → {} msgs, ~{} → ~{} tok)…",
-                                outcome.messages_before,
-                                outcome.messages_after,
-                                outcome.tokens_before,
-                                outcome.tokens_after
-                            )),
-                        );
-                        tracing::info!(
-                            before_tokens = outcome.tokens_before,
-                            after_tokens = outcome.tokens_after,
-                            messages_before = outcome.messages_before,
-                            messages_after = outcome.messages_after,
-                            "auto-compact before LLM step"
-                        );
-                    }
-                    compact_failures = next_compact_failures(
-                        compact_failures,
-                        outcome.still_over(compaction_threshold),
-                    );
-                    if compact_failures >= MAX_CONSECUTIVE_COMPACT_FAILURES && !compact_paused {
-                        compact_paused = true;
-                        emit(
-                            &events,
-                            TurnEvent::Status(format!(
-                                "Auto-compact paused after {MAX_CONSECUTIVE_COMPACT_FAILURES} \
-                                 passes (~{} tok still over threshold)",
-                                outcome.tokens_after
-                            )),
-                        );
-                        tracing::warn!(
-                            failures = compact_failures,
-                            tokens = outcome.tokens_after,
-                            "autocompact circuit breaker tripped"
-                        );
+                    match pass {
+                        // Kept whole: neither a failure nor a reset, so the
+                        // next step asks for a summary again once the
+                        // cooldown ends.
+                        super::compact::AutoCompact::Kept { tokens } => {
+                            if !context_kept_noted {
+                                context_kept_noted = true;
+                                emit(
+                                    &events,
+                                    TurnEvent::Status(format!(
+                                        "No summary available yet; keeping the full context \
+                                         (~{tokens} tok, it still fits)"
+                                    )),
+                                );
+                            }
+                            tracing::info!(tokens, "kept the context: no model summary available");
+                        }
+                        super::compact::AutoCompact::Compacted(outcome) => {
+                            if outcome.reduced() || outcome.dropped_messages() {
+                                emit(
+                                    &events,
+                                    TurnEvent::Status(format!(
+                                        "Compacted context ({} → {} msgs, ~{} → ~{} tok)…",
+                                        outcome.messages_before,
+                                        outcome.messages_after,
+                                        outcome.tokens_before,
+                                        outcome.tokens_after
+                                    )),
+                                );
+                                tracing::info!(
+                                    before_tokens = outcome.tokens_before,
+                                    after_tokens = outcome.tokens_after,
+                                    messages_before = outcome.messages_before,
+                                    messages_after = outcome.messages_after,
+                                    "auto-compact before LLM step"
+                                );
+                            }
+                            compact_failures = next_compact_failures(
+                                compact_failures,
+                                outcome.still_over(compaction_threshold),
+                            );
+                            if compact_failures >= MAX_CONSECUTIVE_COMPACT_FAILURES
+                                && !compact_paused
+                            {
+                                compact_paused = true;
+                                emit(
+                                    &events,
+                                    TurnEvent::Status(format!(
+                                        "Auto-compact paused after {MAX_CONSECUTIVE_COMPACT_FAILURES} \
+                                     passes (~{} tok still over threshold)",
+                                        outcome.tokens_after
+                                    )),
+                                );
+                                tracing::warn!(
+                                    failures = compact_failures,
+                                    tokens = outcome.tokens_after,
+                                    "autocompact circuit breaker tripped"
+                                );
+                            }
+                        }
                     }
                 } else if before.saturating_mul(100)
                     >= compaction_threshold.saturating_mul(super::compact::SPECULATIVE_LEAD_PERCENT)
