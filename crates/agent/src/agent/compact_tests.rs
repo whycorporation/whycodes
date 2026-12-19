@@ -491,6 +491,8 @@ async fn native_compaction_falls_back_to_full_replace() {
             None,
         )
         .await;
+    // The summary call above failed; clear its cooldown so native is tried.
+    *super::super::recover_lock(&agent.summary_failed_at) = None;
     let mut session = Session::new(std::path::PathBuf::from("/work/proj"), "test".into());
     session.add_user_message("first ask");
     session.add_user_message("second ask");
