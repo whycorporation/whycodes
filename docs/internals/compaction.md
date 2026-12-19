@@ -85,6 +85,24 @@ if compaction_threshold > 0 && !compact_paused && before > compaction_threshold:
 `turn.rs:222-268`. The breaker is a local of `run_turn_steps`, so it resets
 on the next user turn.
 
+**Keeping a context that still fits.** The threshold pass runs
+`auto_compact_session`, not `compact_session`. When a model-written summary
+was wanted (`compaction_llm` on, a key, a prefix to summarize) but none came
+— the call failed, returned no text, or the 10-minute `SUMMARY_COOLDOWN`
+after a failure is running — and the conversation is still at or under
+`keep_original_limit` (the model's window less
+`KEEP_ORIGINAL_HEADROOM_PERCENT`, 20%), the pass returns
+`AutoCompact::Kept` and changes nothing: the local stub (§6) keeps goals,
+paths and tool names only, so replacing a context that still fits would
+lose most of it for no gain. A kept pass is neither a breaker failure nor a
+reset, so the next step asks for a summary again once the cooldown ends;
+the turn shows `Status("No summary available yet; keeping the full context
+(~N tok, it still fits)")` once. Past the limit, the local stub is used as
+before, and the context-overflow retry still runs `compact_session`.
+Manual `/compact` always compacts. Native compaction (§4a) is also skipped
+while the cooldown runs, so a failing provider is not asked again every
+step.
+
 **Speculative summary.** When the step is under the threshold but at or
 above `SPECULATIVE_LEAD_PERCENT` (85%) of it, compaction uses the model and
 native compaction is not enabled for the step's model,
@@ -124,10 +142,12 @@ provider directly.
    message list rendered as `Role: body` lines, capped at 48 000 chars
    (`FULL_TRANSCRIPT_MAX_CHARS`, `session.rs:38`, `1257-1265`, `513-545`).
    Tool-use blocks contribute only the tool name.
-5. `local = session.local_full_replace_summary()` is always computed first
-   (`session.rs:1280-1289`), as the fallback.
-6. `want_llm = compaction_llm && api_key non-empty && transcript non-empty`.
-   If so, `llm_compact_summary`; an empty or failed reply falls back to `local`.
+5. `model_can_help = compaction_llm && api_key non-empty && transcript
+   non-empty && a prefix exists`. If so and no cooldown is running,
+   `summarize_with_model`.
+6. No summary: at the threshold, a context within `keep_original_limit` is
+   kept (§3); otherwise `session.local_full_replace_summary()`
+   (`session.rs:1280-1289`) is the fallback.
 7. `session.apply_full_replace(&summary)`.
 
 ### 4a. Provider-native compaction (`native_compact`)

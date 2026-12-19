@@ -133,19 +133,71 @@ impl Agent {
         let Some(percent) = self.compaction_buffer_percent else {
             return self.compaction_threshold;
         };
+        buffered_threshold(
+            self.compaction_threshold,
+            percent,
+            self.context_window_for(provider, model),
+        )
+    }
+
+    /// The context window of `provider/model`: config, then the built-in
+    /// catalog, then `max_context_tokens`.
+    fn context_window_for(&self, provider: &str, model: &str) -> u64 {
         let configured = self
             .configured_windows
             .get(&format!("{provider}/{model}"))
             .or_else(|| self.configured_windows.get(&format!("/{model}")))
             .copied();
-        let window = whycodes_llm::resolve_context_window(
+        whycodes_llm::resolve_context_window(
             provider,
             model,
             configured,
             None,
             self.fallback_context_tokens,
-        );
-        buffered_threshold(self.compaction_threshold, percent, window)
+        )
+    }
+
+    /// Up to how many tokens auto-compaction keeps the conversation as it is
+    /// when no model-written summary is available: the window less
+    /// [`KEEP_ORIGINAL_HEADROOM_PERCENT`] for the reply and the next results.
+    pub(crate) fn keep_original_limit(&self, provider: &str, model: &str) -> usize {
+        buffered_threshold(
+            usize::MAX,
+            KEEP_ORIGINAL_HEADROOM_PERCENT,
+            self.context_window_for(provider, model),
+        )
+    }
+}
+
+/// Share of the context window left free when auto-compaction keeps the
+/// conversation instead of replacing it with the local summary.
+pub(crate) const KEEP_ORIGINAL_HEADROOM_PERCENT: u8 = 20;
+
+/// What an auto-compaction pass did.
+#[derive(Debug)]
+pub(crate) enum AutoCompact {
+    /// The conversation was compacted (or a cheap pass shrank it).
+    Compacted(whycodes_session::CompactOutcome),
+    /// A model-written summary was wanted but none came (the call failed or
+    /// is cooling down after a failure), and the conversation still fits
+    /// the window, so it was kept: the local summary would drop most of it.
+    Kept { tokens: usize },
+}
+
+impl AutoCompact {
+    /// The pass as a [`whycodes_session::CompactOutcome`]; a kept
+    /// conversation of `messages` messages changed nothing.
+    pub(crate) fn into_outcome(self, messages: usize) -> whycodes_session::CompactOutcome {
+        match self {
+            Self::Compacted(outcome) => outcome,
+            Self::Kept { tokens } => whycodes_session::CompactOutcome {
+                tokens_before: tokens,
+                tokens_after: tokens,
+                messages_before: messages,
+                messages_after: messages,
+                dropped_transcript: String::new(),
+            },
+        }
     }
 }
 
@@ -288,6 +340,7 @@ impl Agent {
         self.compaction_native
             && self.compaction_llm
             && !api_key.is_empty()
+            && !cooling_down(&self.summary_failed_at)
             && whycodes_llm::capabilities::detect_capabilities(provider_name, model).compaction
     }
 
@@ -360,32 +413,66 @@ impl Agent {
         api_key: &str,
         user_context: Option<&str>,
     ) -> whycodes_session::CompactOutcome {
+        self.compact_or_keep(session, provider_name, model, api_key, user_context, None)
+            .await
+            .into_outcome(session.messages.len())
+    }
+
+    /// Auto-compaction at the threshold: [`Self::compact_session`], except
+    /// that a conversation still within [`Self::keep_original_limit`] is
+    /// kept when the model-written summary it wanted did not come.
+    pub(crate) async fn auto_compact_session(
+        &self,
+        session: &mut Session,
+        provider_name: &str,
+        model: &str,
+        api_key: &str,
+    ) -> AutoCompact {
+        let keep_under = self.keep_original_limit(provider_name, model);
+        self.compact_or_keep(
+            session,
+            provider_name,
+            model,
+            api_key,
+            None,
+            Some(keep_under),
+        )
+        .await
+    }
+
+    async fn compact_or_keep(
+        &self,
+        session: &mut Session,
+        provider_name: &str,
+        model: &str,
+        api_key: &str,
+        user_context: Option<&str>,
+        keep_under: Option<usize>,
+    ) -> AutoCompact {
         session.truncate_large_tool_results();
         session.spill_old_tool_results(&mut super::spill::artifact_store(
             session.project_path.clone(),
         ));
         session.prune_old_tool_results();
         if session.messages.is_empty() {
-            return whycodes_session::CompactOutcome::default();
+            return AutoCompact::Compacted(whycodes_session::CompactOutcome::default());
         }
         self.run_pre_compact_hooks(session).await;
         if let Some(outcome) = self
             .native_compact(session, provider_name, model, api_key, user_context)
             .await
         {
-            return outcome;
+            return AutoCompact::Compacted(outcome);
         }
 
         let transcript = session.transcript_for_full_summary(0);
-        let local = session.local_full_replace_summary();
         // Nothing before the last user turn: the cut keeps every message, so
         // a model call could not shrink anything.
-        let want_llm = self.compaction_llm
+        let model_can_help = self.compaction_llm
             && !api_key.is_empty()
             && !transcript.trim().is_empty()
-            && session.prefix_transcript_for_summary().is_some()
-            && !cooling_down(&self.summary_failed_at);
-        let summary = if want_llm {
+            && session.prefix_transcript_for_summary().is_some();
+        let summary = if model_can_help && !cooling_down(&self.summary_failed_at) {
             summarize_with_model(
                 &self.provider_registry,
                 self.secrets.clone(),
@@ -398,11 +485,20 @@ impl Agent {
             )
             .await
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or(local)
         } else {
-            local
+            None
         };
-        session.apply_full_replace(&summary)
+        let summary = match summary {
+            Some(summary) => summary,
+            None => {
+                let tokens = session.token_count_cached();
+                if model_can_help && keep_under.is_some_and(|limit| tokens <= limit) {
+                    return AutoCompact::Kept { tokens };
+                }
+                session.local_full_replace_summary()
+            }
+        };
+        AutoCompact::Compacted(session.apply_full_replace(&summary))
     }
 }
 
