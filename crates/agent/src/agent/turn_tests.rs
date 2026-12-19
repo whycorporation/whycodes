@@ -4019,3 +4019,39 @@ async fn reading_an_unchanged_file_again_names_the_earlier_result() {
         text_of("second")
     );
 }
+
+#[tokio::test]
+async fn a_context_that_still_fits_is_kept_while_no_summary_is_available() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "keep me\n").unwrap();
+    let mut agent = batched([
+        vec![ScriptedStep::ToolCall {
+            id: "r1".into(),
+            name: "read".into(),
+            input: json!({"path": "notes.txt"}),
+        }],
+        vec![ScriptedStep::Text("done".into())],
+    ]);
+    agent.compaction_threshold = 5;
+    agent.compaction_llm = true;
+    // A summary failed a moment ago: no model call, and the local summary
+    // would drop the earlier ask.
+    *crate::agent::recover_lock(&agent.summary_failed_at) = Some(std::time::Instant::now());
+    let mut session = session_at(dir.path(), "the earlier ask");
+    session.add_assistant_message(vec![ContentBlock::Text { text: "ack".into() }]);
+    session.add_user_message("read notes.txt");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    agent
+        .run_turn_with_events(&mut session, opts(Some(tx)))
+        .await
+        .expect("turn");
+    let kept = drain_status(&mut rx)
+        .into_iter()
+        .filter(|s| s.contains("keeping the full context"))
+        .count();
+    assert_eq!(kept, 1, "shown once per turn");
+    assert_eq!(
+        session.messages[0].content.as_text(),
+        Some("the earlier ask")
+    );
+}

@@ -491,6 +491,8 @@ async fn native_compaction_falls_back_to_full_replace() {
             None,
         )
         .await;
+    // The summary call above failed; clear its cooldown so native is tried.
+    *super::super::recover_lock(&agent.summary_failed_at) = None;
     let mut session = Session::new(std::path::PathBuf::from("/work/proj"), "test".into());
     session.add_user_message("first ask");
     session.add_user_message("second ask");
@@ -704,4 +706,111 @@ async fn a_cancelled_turn_drops_its_background_summary() {
     agent.abort_speculative_summary();
     assert!(super::super::recover_lock(&agent.speculative_summary).is_none());
     agent.abort_speculative_summary();
+}
+
+fn failing_summary_agent() -> Agent {
+    let mut registry = whycodes_llm::ProviderRegistry::new();
+    registry.register(Box::new(whycodes_llm::ScriptedProvider::repeating(
+        "script",
+        vec![whycodes_llm::ScriptedStep::Error("timed out".into())],
+    )));
+    let mut agent = Agent::new(info()).with_provider_registry(registry);
+    agent.compaction_llm = true;
+    agent
+}
+
+#[tokio::test]
+async fn auto_compaction_keeps_a_context_that_fits_when_the_summary_fails() {
+    let agent = failing_summary_agent();
+    let mut session = fat_session();
+    let before = session.messages.len();
+    let pass = agent
+        .auto_compact_session(&mut session, "script", "keep-fits-unique", "k")
+        .await;
+    assert!(
+        matches!(pass, AutoCompact::Kept { tokens } if tokens > 0),
+        "{pass:?}"
+    );
+    assert_eq!(session.messages.len(), before, "nothing replaced");
+    assert!(cooling_down(&agent.summary_failed_at));
+
+    // While cooling down there is no model call, and the context is kept.
+    let pass = agent
+        .auto_compact_session(&mut session, "script", "keep-cooling-unique", "k")
+        .await;
+    assert!(matches!(pass, AutoCompact::Kept { .. }), "{pass:?}");
+
+    // A manual compaction still replaces it with the local summary.
+    let outcome = agent
+        .compact_session(&mut session, "script", "keep-manual-unique", "k", None)
+        .await;
+    assert!(outcome.dropped_messages());
+}
+
+#[tokio::test]
+async fn auto_compaction_uses_the_local_summary_when_the_context_no_longer_fits() {
+    let mut agent = failing_summary_agent();
+    let mut cfg = whycodes_config::Config::default();
+    cfg.models
+        .insert("tiny".into(), model_cfg("script", "tiny", 5));
+    agent.apply_config(&cfg);
+    agent.compaction_llm = true;
+    assert_eq!(agent.keep_original_limit("script", "tiny"), 4);
+    let mut session = fat_session();
+    let pass = agent
+        .auto_compact_session(&mut session, "script", "tiny", "k")
+        .await;
+    assert!(
+        matches!(&pass, AutoCompact::Compacted(o) if o.dropped_messages()),
+        "{pass:?}"
+    );
+}
+
+#[tokio::test]
+async fn auto_compaction_without_model_summaries_keeps_the_local_summary() {
+    // Summaries off (or no key): the local summary is what the user chose.
+    let mut agent = failing_summary_agent();
+    agent.compaction_llm = false;
+    let mut session = fat_session();
+    let pass = agent
+        .auto_compact_session(&mut session, "script", "keep-off-unique", "k")
+        .await;
+    assert!(matches!(&pass, AutoCompact::Compacted(o) if o.dropped_messages()));
+
+    agent.compaction_llm = true;
+    let mut session = fat_session();
+    let pass = agent
+        .auto_compact_session(&mut session, "script", "keep-nokey-unique", "")
+        .await;
+    assert!(matches!(&pass, AutoCompact::Compacted(o) if o.dropped_messages()));
+}
+
+#[test]
+fn a_kept_context_reports_no_change() {
+    let outcome = AutoCompact::Kept { tokens: 42 }.into_outcome(7);
+    assert_eq!((outcome.tokens_before, outcome.tokens_after), (42, 42));
+    assert_eq!((outcome.messages_before, outcome.messages_after), (7, 7));
+    assert!(!outcome.reduced() && !outcome.dropped_messages());
+}
+
+#[test]
+fn keep_original_limit_leaves_room_for_the_reply() {
+    let agent = Agent::new(info());
+    // An unknown model resolves to a 128k window; 20% of it stays free.
+    assert_eq!(agent.keep_original_limit("custom", "m"), 102_400);
+}
+
+#[tokio::test]
+async fn native_compaction_waits_out_a_summary_cooldown() {
+    let (agent, seen) = native_agent(native_reply("compaction", vec![block()]));
+    *super::super::recover_lock(&agent.summary_failed_at) = Some(std::time::Instant::now());
+    let mut session = fat_session();
+    agent
+        .compact_session(&mut session, "anthropic", "claude-opus-5-5", "k", None)
+        .await;
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "no provider call while cooling down"
+    );
+    assert!(!opens_with_block(&session));
 }
