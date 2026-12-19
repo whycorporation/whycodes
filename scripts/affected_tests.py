@@ -30,8 +30,14 @@ crate manifests in the same diff. A root `Cargo.toml` whose only change is
 `[workspace.package] version` (a release bump) selects nothing either:
 Coverage still runs every test on that pull request.
 
+`--coverage-gaps` (CI Test (linux)) keeps only what the Coverage job does
+not run: the tests listed in `scripts/coverage_skips.txt` and doc tests, for
+the crates the change selects. Coverage runs every other test on the same
+pull request, so running them here too only doubled the compile.
+
 Usage:
     python scripts/affected_tests.py [--base origin/main] [--execute]
+    python scripts/affected_tests.py --coverage-gaps --execute
     python scripts/affected_tests.py --paths crates/tui/src/ui/spinner.rs
     git diff --name-only | python scripts/affected_tests.py --stdin
 """
@@ -732,6 +738,71 @@ def bundled_runs(plan: Plan, artifacts: list[dict]) -> list[tuple[str, str, list
     return runs
 
 
+COVERAGE_SKIPS_FILE = ROOT / "scripts" / "coverage_skips.txt"
+
+
+def coverage_skips() -> list[str]:
+    """Filters the Coverage job passes as `--skip` (comments and blanks dropped)."""
+    lines = COVERAGE_SKIPS_FILE.read_text(encoding="utf-8").splitlines()
+    return [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+
+
+def skip_owners() -> dict[str, set[str]]:
+    """Crate dir -> the coverage-skip filters whose test fn lives in its `src/`.
+
+    A filter that names no test fn, or one in several crates, is an error:
+    Coverage would skip it and Test would not know where to run it.
+    """
+    owners: dict[str, set[str]] = defaultdict(set)
+    for filt in coverage_skips():
+        fn = filt.rsplit("::", 1)[-1]
+        pattern = re.compile(rf"\bfn\s+{re.escape(fn)}\s*\(")
+        found = sorted(
+            crate
+            for crate in crate_dirs()
+            if any(
+                pattern.search(rs.read_text(encoding="utf-8", errors="replace"))
+                for rs in (CRATES / crate / "src").rglob("*.rs")
+            )
+        )
+        if len(found) != 1:
+            raise SystemExit(
+                f"coverage_skips.txt: `{filt}` matches test fns in {found or 'no crate'}; "
+                "expected exactly one"
+            )
+        owners[found[0]].add(filt)
+    return owners
+
+
+def coverage_gap_plan(plan: Plan) -> tuple[Plan, list[str]]:
+    """What `plan` runs that Coverage does not: `(skipped tests, doc-test crates)`.
+
+    A crate the plan selects builds its unit-test binary anyway, so its
+    skipped tests ride along at no extra compile. Doc tests follow the same
+    rule as a normal run: whole-crate selections and `--workspace` only.
+    """
+    selected = set(crate_dirs()) if plan.workspace else set(plan_crates(plan))
+    gaps = Plan()
+    for crate, filters in sorted(skip_owners().items()):
+        if crate not in selected:
+            continue
+        for filt in sorted(filters):
+            gaps.add_lib(crate, filt, "skipped by Coverage")
+    whole = selected if plan.workspace else plan.full
+    docs = sorted(c for c in whole if has_doctests(c))
+    for crate in docs:
+        gaps.reasons.append(f"{package_name(crate)} --doc: Coverage runs no doc tests")
+    return gaps, docs
+
+
+def doc_lines(crates: list[str], *, locked: bool, features: str) -> list[str]:
+    deps = direct_deps()
+    return [
+        _cargo(locked, features_for_crate(c, features, deps), ["-p", package_name(c), "--doc"])
+        for c in crates
+    ]
+
+
 def run_bundled(plan: Plan, *, locked: bool, features: str) -> int:
     cmd = bundled_build(plan, locked=locked, features=features)
     print("build: " + " ".join(cmd), flush=True)
@@ -759,6 +830,18 @@ def run_bundled(plan: Plan, *, locked: bool, features: str) -> int:
     return 0
 
 
+def run_gaps(plan: Plan, docs: list[str], *, locked: bool, features: str) -> int:
+    """Build the gap binaries once, run their filters, then the doc tests."""
+    failed = 0
+    if plan_crates(plan):
+        failed = run_bundled(plan, locked=locked, features=features)
+    for line in doc_lines(docs, locked=locked, features=features):
+        print(f"\n== {line}", flush=True)
+        if subprocess.run(line, cwd=ROOT, shell=True, check=False).returncode:
+            failed = 1
+    return failed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paths", nargs="*", help="changed files (repo-relative)")
@@ -776,6 +859,11 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--quiet", action="store_true", help="print commands only, not the reasons")
+    parser.add_argument(
+        "--coverage-gaps",
+        action="store_true",
+        help="keep only coverage_skips.txt tests and doc tests (what Coverage does not run)",
+    )
     args = parser.parse_args(argv)
 
     paths = changed_files(args)
@@ -790,7 +878,11 @@ def main(argv: list[str] | None = None) -> int:
         if "Cargo.toml" in paths:
             root_version_only = _root_version_only(args.base)
     plan = plan_for(paths, graph, lock_bumps, root_version_only)
+    docs: list[str] = []
+    if args.coverage_gaps:
+        plan, docs = coverage_gap_plan(plan)
     lines = cargo_lines(plan, locked=args.locked, features=args.features)
+    lines += doc_lines(docs, locked=args.locked, features=args.features)
 
     if not args.quiet:
         if paths:
@@ -809,6 +901,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.execute:
         return 0
+    if args.coverage_gaps:
+        return run_gaps(plan, docs, locked=args.locked, features=args.features)
     if not plan.workspace and len(plan_crates(plan)) > 1:
         return run_bundled(plan, locked=args.locked, features=args.features)
     for line in lines:

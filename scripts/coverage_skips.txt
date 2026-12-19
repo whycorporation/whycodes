@@ -1,0 +1,18 @@
+# Tests the Coverage job skips (`scripts/coverage.sh` passes each line as
+# `--skip <filter>`): they spawn processes or change the cwd and flake under
+# llvm-cov instrumentation. Test (linux) runs exactly these, plus doc tests,
+# for the crates a pull request touches (`affected_tests.py --coverage-gaps`),
+# so every test still runs on every pull request, once.
+#
+# One libtest filter per line; the last `::` segment names the test fn.
+tests::watcher_picks_up_changes
+picker_flow_over_real_index
+launch_inherited_logins_retries_until_healthy
+launch_isolated_home_and_tempdir_connect
+launch_timeout_closes_stderr_then_hangs
+launch_child_exit_is_startup_failed
+launch_unsupported_version_does_not_retry
+isolated_cwd_points_at_home_and_restores
+git_log_status_diff_blame_and_commit_on_repo
+provider_and_model_dialogs_load_custom_from_isolated_home
+fill_model_catalog_from_disk_is_a_noop_when_config_load_fails

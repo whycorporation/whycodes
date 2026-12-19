@@ -174,11 +174,9 @@ jobs:
     # Independent of coverage/build so a runner pool can run them together.
     needs: lint
     env:
-      # Test is now the long pole on a PR: with one rustc it compiled for
-      # 20 of its 24 minutes (#599) while Coverage was done after 6.5 and
-      # Build (linux) is a no-op on PRs, leaving three of four vCPUs idle.
-      # Two rustc plus Coverage's three is a mild overlap on the shared
-      # 4-vCPU host, and this job has the host to itself once Coverage ends.
+      # Two rustc beside Coverage's three: a mild overlap on the shared
+      # 4-vCPU host. This job now builds only the few test binaries that
+      # hold Coverage's skipped tests.
       CARGO_BUILD_JOBS: 2
     # Pull requests only. The main ruleset requires branches to be up to
     # date before merging (strict status checks), so the tree that lands on
@@ -201,22 +199,23 @@ jobs:
           shared-key: whycodes-ci-registry
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run tests
-        # Changed files pick the crates and modules. A leaf edit does not
-        # re-run the workspace. Root Cargo.toml means --workspace, and so
-        # does Cargo.lock when an existing external package is bumped (same
-        # two WHYCODES_HOME skips as before). A release bump (root version
-        # only, member-only lockfile) selects nothing: Coverage runs every
-        # test on that PR anyway, and --workspace at one rustc took 26-32m.
-        # Several crates build in one `cargo test --no-run`, then each
-        # binary runs with its filters.
+      - name: Run what Coverage does not
+        # Coverage runs every test on the same pull request (instrumented,
+        # pinned rustc). Running them here as well compiled the workspace a
+        # second time: 15-32 minutes after a dependency bump while Coverage
+        # was done in 11, and the PR waited on this job. Here only the tests
+        # Coverage skips (scripts/coverage_skips.txt: spawn / cwd / file-watch
+        # tests that flake under instrumentation) and doc tests run, for the
+        # crates the changed files select. Each test binary runs only those
+        # filters, so the two WHYCODES_HOME catalog tests no longer need the
+        # workspace-run skip.
         env:
           AFFECTED_BASE: origin/${{ github.base_ref }}
         run: |
           # `-p` lines keep whycodes-storage/bundled only when that package
           # can activate it. Others get their bundled-sqlite alias, or no
           # --features (whycodes-config has neither).
-          python3 scripts/affected_tests.py --base "$AFFECTED_BASE" \
+          python3 scripts/affected_tests.py --base "$AFFECTED_BASE" --coverage-gaps \
             --locked --features whycodes-storage/bundled,whycodes-tools/ast-tools --execute
 
   coverage:
