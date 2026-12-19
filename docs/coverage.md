@@ -34,13 +34,17 @@ modules are not compiled at all.
 
 - `--ignore-filename-regex '/usr/src/|/rustc-'` drops rustc sysroot files that
   leak into totals on Arch / system toolchains.
-- `--skip tests::watcher_picks_up_changes --skip picker_flow_over_real_index`
-  avoids notify-timing flakes under instrumentation (`crates/index`). The
-  normal `test` job still runs them.
-- `--skip provider_and_model_dialogs_load_custom_from_isolated_home` (and the
-  sibling broken-toml catalog test) skip TUI tests that pin `WHYCODES_HOME`.
-  `cargo test --workspace` and `cargo llvm-cov --workspace` are one process;
-  other crates overwrite that env. Both CI jobs skip them.
+- Every `--skip` comes from `scripts/coverage_skips.txt`: tests that spawn
+  processes, watch files or move `WHYCODES_HOME` / the cwd and flake under
+  instrumentation or beside other crates' tests (`picker_flow_over_real_index`
+  and `watcher_picks_up_changes` on notify timing, the SDK launch tests, the
+  two TUI catalog tests that pin `WHYCODES_HOME`). On pull requests,
+  `Test (linux)` runs exactly these, plus doc tests, for the crates the change
+  selects (`affected_tests.py --coverage-gaps`), each test binary on its own
+  with only those filters. Coverage runs every other test, so no test runs
+  twice and none is left out. Add a line there, never a `--skip` in the
+  script; `scripts/test_affected_tests.py` checks that each line names one
+  test fn in one crate.
 - The workspace 98.5% floor is checked on the JSON export (`-skip-expansions`),
   not on `llvm-cov show` (`--fail-under-lines`). `show` counts serde /
   `format!` expansions and dropped the 0.6.2 patch to 81.4%.

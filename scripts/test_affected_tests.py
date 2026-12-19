@@ -323,5 +323,44 @@ tokio = "{tokio}"
         self.assertFalse(affected.has_doctests("storage"))
 
 
+    def test_every_coverage_skip_names_one_test_in_one_crate(self) -> None:
+        owners = affected.skip_owners()
+        listed = sorted(f for filters in owners.values() for f in filters)
+        self.assertEqual(listed, sorted(affected.coverage_skips()))
+        self.assertIn("tests::watcher_picks_up_changes", owners["index"])
+
+    def test_coverage_gaps_after_a_bump_keep_skips_and_doc_tests(self) -> None:
+        plan = affected.plan_for(["Cargo.lock"], affected.direct_deps())
+        gaps, docs = affected.coverage_gap_plan(plan)
+        self.assertFalse(gaps.workspace)
+        self.assertFalse(gaps.full, "no crate runs whole")
+        self.assertEqual(set(gaps.lib_filters), set(affected.skip_owners()))
+        self.assertEqual(docs, ["format", "index"])
+
+    def test_coverage_gaps_drop_what_coverage_runs(self) -> None:
+        graph = affected.direct_deps()
+        plan = affected.plan_for(["crates/agent/src/agent/turn_tests.rs"], graph)
+        gaps, docs = affected.coverage_gap_plan(plan)
+        self.assertEqual(affected.cargo_lines(gaps, locked=False, features=""), [])
+        self.assertEqual(docs, [])
+
+        plan = affected.plan_for(["crates/tools/src/git/mod_tests.rs"], graph)
+        gaps, docs = affected.coverage_gap_plan(plan)
+        self.assertEqual(
+            affected.cargo_lines(gaps, locked=False, features=""),
+            ["cargo test -p whycodes-tools --lib git_log_status_diff_blame_and_commit_on_repo"],
+        )
+        self.assertEqual(docs, [], "a module edit runs no doc tests")
+
+    def test_a_coverage_skip_without_a_test_fn_is_an_error(self) -> None:
+        original = affected.coverage_skips
+        affected.coverage_skips = lambda: ["no_such_test_anywhere"]
+        try:
+            with self.assertRaises(SystemExit):
+                affected.skip_owners()
+        finally:
+            affected.coverage_skips = original
+
+
 if __name__ == "__main__":
     raise SystemExit(unittest.main())
