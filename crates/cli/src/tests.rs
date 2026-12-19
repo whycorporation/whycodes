@@ -76,6 +76,8 @@ struct IsolatedHome {
     prev_home: Option<std::ffi::OsString>,
     prev_skip_import: Option<std::ffi::OsString>,
     prev_ci: Option<std::ffi::OsString>,
+    /// `RUSTUP_HOME` / `CARGO_HOME` pinned to the real home (unix only).
+    pinned_toolchain: Vec<&'static str>,
 }
 
 /// Serializes tests that `chdir` (serve lock lives under `$CWD/.whycodes/`).
@@ -118,6 +120,21 @@ impl IsolatedHome {
         let prev_home = std::env::var_os("HOME");
         let prev_skip_import = std::env::var_os("WHYCODES_SKIP_IMPORT");
         let prev_ci = std::env::var_os("CI");
+        // rustup finds its toolchains under `$HOME` on unix. With `HOME` moved
+        // and the repo's rust-toolchain.toml in view, a `rustc --version`
+        // (`whycodes debug`) installed a whole toolchain into the temp home:
+        // ~20 s per test on macOS, and a download.
+        let mut pinned_toolchain = Vec::new();
+        if cfg!(unix)
+            && let Some(home) = prev_home.as_ref()
+        {
+            for (var, sub) in [("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")] {
+                if std::env::var_os(var).is_none() {
+                    unsafe { std::env::set_var(var, std::path::Path::new(home).join(sub)) };
+                    pinned_toolchain.push(var);
+                }
+            }
+        }
         unsafe { std::env::set_var("WHYCODES_HOME", dir.path()) };
         unsafe { std::env::set_var("HOME", dir.path()) };
         unsafe { std::env::set_var("WHYCODES_SKIP_IMPORT", "1") };
@@ -129,6 +146,7 @@ impl IsolatedHome {
             prev_home,
             prev_skip_import,
             prev_ci,
+            pinned_toolchain,
         }
     }
 
@@ -159,6 +177,9 @@ impl Drop for IsolatedHome {
         match &self.prev_ci {
             Some(v) => unsafe { std::env::set_var("CI", v) },
             None => unsafe { std::env::remove_var("CI") },
+        }
+        for var in &self.pinned_toolchain {
+            unsafe { std::env::remove_var(var) };
         }
     }
 }
@@ -5817,8 +5838,19 @@ fn github_token_empty_is_none() {
     }
 }
 
+/// `mcp serve` reads the real stdin with a blocking read that a test's
+/// timeout cannot cancel. Under CI stdin is at EOF; from a terminal the test
+/// would wait for typing, so the serve calls are skipped there.
+fn stdin_is_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
+}
+
 #[tokio::test]
 async fn cmd_mcp_serve_returns_on_eof_stdin() {
+    if stdin_is_terminal() {
+        return;
+    }
     let _home = IsolatedHome::new();
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
@@ -5852,6 +5884,9 @@ async fn mcp_serve_uses_dot_when_cwd_is_unreadable() {
     std::fs::create_dir(&gone).unwrap();
     std::env::set_current_dir(&gone).unwrap();
     std::fs::remove_dir(&gone).unwrap();
+    if stdin_is_terminal() {
+        return;
+    }
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         cmd_mcp(&McpCmd::Serve {
@@ -6593,6 +6628,9 @@ async fn dispatch_mcp_serve_and_config_path() {
     )
     .await
     .unwrap();
+    if stdin_is_terminal() {
+        return;
+    }
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         dispatch_command(
