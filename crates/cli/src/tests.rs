@@ -6132,6 +6132,27 @@ fn pid_alive_init_or_denied() {
     );
 }
 
+/// A killed child nobody has reaped is a zombie: `kill(pid, 0)` still
+/// succeeds, but it holds no port, so a takeover must see it as gone.
+#[cfg(unix)]
+#[test]
+fn pid_alive_sees_an_unreaped_child_as_dead() {
+    use crate::cmd::lockfile::{PidProbe, pid_alive, signal_kill};
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn sleep");
+    let pid = child.id();
+    assert_eq!(pid_alive(pid), PidProbe::Alive);
+    signal_kill(pid).expect("SIGKILL");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while pid_alive(pid) != PidProbe::Dead && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(pid_alive(pid), PidProbe::Dead, "zombie {pid} seen as alive");
+    child.wait().expect("reap");
+}
+
 #[tokio::test]
 async fn cmd_run_custom_command_scripted_fail() {
     let home = IsolatedHome::new();

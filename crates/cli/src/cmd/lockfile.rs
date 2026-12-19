@@ -144,7 +144,8 @@ fn probe_pid(pid: u32) -> PidProbe {
     }
 }
 
-/// `/proc/<pid>/stat` state `Z` — Linux only. Other unix: not a zombie.
+/// `/proc/<pid>/stat` state `Z` — Linux. macOS asks `sysctl` (below); other
+/// unix: not a zombie.
 #[cfg(target_os = "linux")]
 fn proc_is_zombie(pid: i32) -> bool {
     let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
@@ -162,7 +163,47 @@ fn proc_stat_is_zombie(stat: &str) -> bool {
     after.split_whitespace().next() == Some("Z")
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+/// `sysctl(KERN_PROC_PID)` state `SZOMB` — macOS. A killed child its parent
+/// has not reaped yet answers kill(pid, 0) here too, so a takeover would
+/// report the holder "still running after SIGKILL".
+#[cfg(target_os = "macos")]
+fn proc_is_zombie(pid: i32) -> bool {
+    // `struct kinfo_proc` (not in libc for Apple) is 648 bytes on 64-bit
+    // macOS; `kp_proc.p_stat`, a char, is byte 36.
+    const KINFO_PROC_SIZE: usize = 648;
+    const P_STAT_OFFSET: usize = 36;
+    const CTL_KERN: i32 = 1;
+    const KERN_PROC: i32 = 14;
+    const KERN_PROC_PID: i32 = 1;
+    const SZOMB: u8 = 5;
+    unsafe extern "C" {
+        fn sysctl(
+            name: *mut i32,
+            namelen: u32,
+            oldp: *mut std::ffi::c_void,
+            oldlenp: *mut usize,
+            newp: *mut std::ffi::c_void,
+            newlen: usize,
+        ) -> i32;
+    }
+    let mut mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid];
+    let mut info = [0u64; KINFO_PROC_SIZE / 8];
+    let mut size = KINFO_PROC_SIZE;
+    let rc = unsafe {
+        sysctl(
+            mib.as_mut_ptr(),
+            4,
+            info.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let p_stat = info[P_STAT_OFFSET / 8].to_ne_bytes()[P_STAT_OFFSET % 8];
+    rc == 0 && size == KINFO_PROC_SIZE && p_stat == SZOMB
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn proc_is_zombie(_pid: i32) -> bool {
     false
 }
