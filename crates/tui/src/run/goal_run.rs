@@ -198,6 +198,7 @@ fn goal_transport() -> whycodes_llm::LlmTransport {
             max_backoff: std::time::Duration::from_secs(30),
             max_elapsed: std::time::Duration::from_secs(180),
             full_jitter: true,
+            rate_limit_wait: std::time::Duration::ZERO,
         },
     }
 }

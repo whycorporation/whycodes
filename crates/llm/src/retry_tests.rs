@@ -21,6 +21,7 @@ fn backoff_grows_and_caps() {
         initial_backoff: Duration::from_millis(100),
         max_backoff: Duration::from_millis(1000),
         full_jitter: false,
+        rate_limit_wait: Duration::ZERO,
         ..RetryPolicy::default()
     };
     assert_eq!(p.backoff_for_attempt(1), Duration::from_millis(100));
@@ -89,6 +90,7 @@ fn jitter_and_retry_after_floor() {
     assert!(huge <= Duration::from_secs(u64::MAX / 2));
     let p = RetryPolicy {
         full_jitter: false,
+        rate_limit_wait: Duration::ZERO,
         initial_backoff: Duration::from_millis(10),
         max_backoff: Duration::from_millis(50),
         ..RetryPolicy::default()
@@ -100,6 +102,7 @@ fn jitter_and_retry_after_floor() {
     // not to the provider's wait.
     let jittered = RetryPolicy {
         full_jitter: true,
+        rate_limit_wait: Duration::ZERO,
         ..p.clone()
     };
     for attempt in 1..=5 {
@@ -151,6 +154,7 @@ async fn retry_with_backoff_wrapper_and_elapsed_cap() {
         max_backoff: Duration::from_millis(5),
         max_elapsed: Duration::from_millis(1),
         full_jitter: false,
+        rate_limit_wait: Duration::ZERO,
     };
     let err = execute_with_policy(&policy, "elapsed", || async {
         tokio::time::sleep(Duration::from_millis(2)).await;
@@ -171,6 +175,7 @@ async fn a_slow_first_failure_still_gets_one_retry() {
         max_backoff: Duration::from_millis(1),
         max_elapsed: Duration::from_millis(1),
         full_jitter: false,
+        rate_limit_wait: Duration::ZERO,
     };
     let tries = AtomicUsize::new(0);
     let err = execute_with_policy(&policy, "slow-524", || async {
@@ -187,4 +192,77 @@ async fn a_slow_first_failure_still_gets_one_retry() {
         2,
         "one retry, then the budget holds"
     );
+}
+
+fn rate_limit_policy(wait: Duration) -> RetryPolicy {
+    RetryPolicy {
+        max_retries: 1,
+        initial_backoff: Duration::from_millis(1),
+        max_backoff: Duration::from_millis(1),
+        max_elapsed: Duration::from_millis(1),
+        full_jitter: false,
+        rate_limit_wait: wait,
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_is_waited_out_past_the_retry_count() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let tries = AtomicUsize::new(0);
+    let out = execute_with_policy(
+        &rate_limit_policy(Duration::from_secs(30)),
+        "busy",
+        || async {
+            if tries.fetch_add(1, Ordering::SeqCst) < 5 {
+                Err(whycodes_core::Error::llm(
+                    "API error (429): too many requests; retry-after: 0",
+                ))
+            } else {
+                Ok(9)
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(out, 9);
+    assert_eq!(
+        tries.load(Ordering::SeqCst),
+        6,
+        "five 429s, then the answer"
+    );
+}
+
+#[tokio::test]
+async fn the_rate_limit_window_covers_only_rate_limits() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let tries = AtomicUsize::new(0);
+    let err = execute_with_policy(
+        &rate_limit_policy(Duration::from_secs(30)),
+        "down",
+        || async {
+            tries.fetch_add(1, Ordering::SeqCst);
+            Err::<(), _>(whycodes_core::Error::llm("API error (503): unavailable"))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("503"));
+    assert_eq!(tries.load(Ordering::SeqCst), 2, "the usual budget");
+}
+
+#[tokio::test]
+async fn a_rate_limit_stops_when_the_window_ends() {
+    let err = execute_with_policy(
+        &rate_limit_policy(Duration::from_millis(30)),
+        "busy",
+        || async {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            Err::<(), _>(whycodes_core::Error::llm(
+                "API error (429): too many requests; retry-after: 0",
+            ))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("429"));
 }

@@ -137,6 +137,7 @@ pub async fn generate_title(
             max_backoff: std::time::Duration::from_secs(2),
             max_elapsed: std::time::Duration::from_secs(8),
             full_jitter: true,
+            rate_limit_wait: std::time::Duration::ZERO,
         },
     };
     let completed = transport.complete(provider, &request, api_key, model).await;

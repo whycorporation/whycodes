@@ -814,3 +814,14 @@ async fn native_compaction_waits_out_a_summary_cooldown() {
     );
     assert!(!opens_with_block(&session));
 }
+
+#[test]
+fn rate_limit_wait_comes_from_the_session_config() {
+    let mut cfg = whycodes_config::Config::default();
+    let mut agent = Agent::new(info());
+    agent.apply_config(&cfg);
+    assert_eq!(agent.rate_limit_wait, std::time::Duration::ZERO);
+    cfg.session.rate_limit_wait_secs = 600;
+    agent.apply_config(&cfg);
+    assert_eq!(agent.rate_limit_wait, std::time::Duration::from_secs(600));
+}

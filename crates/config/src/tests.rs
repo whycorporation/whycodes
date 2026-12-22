@@ -89,6 +89,7 @@ fn assert_default_session(cfg: &Config) {
     assert_eq!(cfg.session.model_race, "off");
     assert_eq!(cfg.session.race_after_ms, 800);
     assert_eq!(cfg.session.stream_retry_secs, 60);
+    assert_eq!(cfg.session.rate_limit_wait_secs, 0);
     assert_eq!(cfg.session.response_cache, "auto");
     assert!(cfg.session.magic_keywords.enabled);
     assert!(cfg.session.magic_keywords.ultrathink);
@@ -799,6 +800,7 @@ fn merge_with_session_and_tui_fields() {
     overlay.session.model_race = "auto".into();
     overlay.session.race_after_ms = 1500;
     overlay.session.stream_retry_secs = 45;
+    overlay.session.rate_limit_wait_secs = 300;
     overlay.session.response_cache = "off".into();
     overlay.session.preconnect = false;
     overlay.session.intent_guidance = "off".into();
@@ -852,6 +854,7 @@ fn merge_with_session_and_tui_fields() {
     assert_eq!(merged.session.model_race, "auto");
     assert_eq!(merged.session.race_after_ms, 1500);
     assert_eq!(merged.session.stream_retry_secs, 45);
+    assert_eq!(merged.session.rate_limit_wait_secs, 300);
     let mut off = Config::default();
     off.session.stream_retry_secs = 0;
     assert_eq!(

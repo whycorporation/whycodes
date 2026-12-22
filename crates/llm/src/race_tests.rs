@@ -118,6 +118,7 @@ fn transport() -> LlmTransport {
             max_backoff: Duration::from_millis(1),
             max_elapsed: Duration::from_secs(2),
             full_jitter: false,
+            rate_limit_wait: Duration::ZERO,
         },
         complete_timeout: None,
     }

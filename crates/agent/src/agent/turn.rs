@@ -458,7 +458,12 @@ impl Agent {
             // Only the HTTP open is retried — mid-stream drops stay single-shot.
             // Race the open against cancel so a hung gateway cannot ignore Esc.
             // Bind transport so `stream()`'s future is not tied to a temporary.
-            let transport = whycodes_llm::default_transport().with_redactor(self.secrets.clone());
+            let transport = whycodes_llm::default_transport()
+                .with_redactor(self.secrets.clone())
+                .with_retry(whycodes_llm::RetryPolicy {
+                    rate_limit_wait: self.rate_limit_wait,
+                    ..whycodes_llm::RetryPolicy::default()
+                });
             let race_ids = self.race_partner(provider_name, model);
             let race_provider = race_ids
                 .as_ref()

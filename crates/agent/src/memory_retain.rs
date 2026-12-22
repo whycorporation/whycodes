@@ -343,6 +343,7 @@ async fn llm_extract_facts(
             max_backoff: std::time::Duration::from_secs(3),
             max_elapsed: std::time::Duration::from_secs(12),
             full_jitter: true,
+            rate_limit_wait: std::time::Duration::ZERO,
         },
     };
     let response = transport
