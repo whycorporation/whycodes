@@ -428,6 +428,9 @@ pub enum ToolArgumentsFormat {
 /// Provider configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderConfig {
+    /// Provider id. A `[providers.<key>]` table may leave it out: loading
+    /// then uses the key.
+    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub api_key: Option<String>,
