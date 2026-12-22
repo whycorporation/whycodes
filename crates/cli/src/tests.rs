@@ -459,6 +459,7 @@ fn auto_update_only_interactive_text_sessions() {
             jobs: 1,
             format: OutputFormat::Text,
             approve_tools: false,
+            atif_trajectory: None,
         })),
         true,
         false,
@@ -529,6 +530,8 @@ fn cli_parser_maps_global_flags_and_nested_commands() {
         "2",
         "--output-format",
         "ndjson",
+        "--atif-trajectory",
+        "t.json",
     ])
     .unwrap();
 
@@ -547,12 +550,14 @@ fn cli_parser_maps_global_flags_and_nested_commands() {
             jobs,
             format,
             approve_tools,
+            atif_trajectory,
         }) => {
             assert_eq!(prompt, ["fix it"]);
             assert_eq!(max_turns, Some(7));
             assert_eq!(jobs, 2);
             assert_eq!(format, OutputFormat::StreamJson);
             assert!(!approve_tools);
+            assert_eq!(atif_trajectory, Some(std::path::PathBuf::from("t.json")));
         }
         other => panic!("unexpected parsed command: {other:?}"),
     }
@@ -1099,6 +1104,7 @@ fn runtime_choice_covers_remaining_commands() {
         jobs: 1,
         format: OutputFormat::Text,
         approve_tools: false,
+        atif_trajectory: None,
     }))));
     assert!(command_needs_full_worker_pool(&cli(Some(
         Commands::Generate {
@@ -1107,6 +1113,7 @@ fn runtime_choice_covers_remaining_commands() {
             jobs: 1,
             format: OutputFormat::Text,
             approve_tools: false,
+            atif_trajectory: None,
         }
     ))));
     assert!(command_needs_multi_thread(&cli(Some(Commands::Acp))));
@@ -1580,6 +1587,7 @@ async fn headless_turn_with_scripted_provider() {
         "build",
         Some(4),
         OutputFormat::Text,
+        None,
     )
     .await
     .unwrap();
@@ -1603,10 +1611,99 @@ async fn headless_turn_with_scripted_provider() {
             "build",
             Some(4),
             OutputFormat::StreamJson,
+            None,
         )
         .await
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn headless_turn_writes_an_atif_trajectory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("trajectory.json");
+    let mut registry = whycodes_llm::ProviderRegistry::new();
+    registry.register(Box::new(whycodes_llm::ScriptedProvider::new([
+        whycodes_llm::ScriptedStep::Text("hello".into()),
+        whycodes_llm::ScriptedStep::Usage {
+            input_tokens: 12,
+            output_tokens: 3,
+        },
+    ])));
+    let agent =
+        Agent::new(agent_info_for(&cli(None), &Config::default())).with_provider_registry(registry);
+    let mut session =
+        whycodes_session::session::Session::new(dir.path().to_path_buf(), "sys".into());
+    session.add_user_message("say hello");
+    run_headless_turn(
+        &agent,
+        &mut session,
+        "script",
+        "m",
+        "k",
+        "build",
+        Some(4),
+        OutputFormat::Json,
+        Some(&path),
+    )
+    .await
+    .unwrap();
+
+    let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(doc["session_id"], session.id.as_str());
+    assert_eq!(doc["steps"][0]["message"], "say hello");
+    assert_eq!(doc["steps"][1]["source"], "agent");
+    assert_eq!(doc["steps"][1]["message"], "hello");
+    assert_eq!(doc["steps"][1]["metrics"]["completion_tokens"], 3);
+    assert!(doc.get("notes").is_none());
+
+    let mut registry = whycodes_llm::ProviderRegistry::new();
+    registry.register(Box::new(whycodes_llm::ScriptedProvider::new([
+        whycodes_llm::ScriptedStep::FailOpen("boom".into()),
+    ])));
+    let agent =
+        Agent::new(agent_info_for(&cli(None), &Config::default())).with_provider_registry(registry);
+    let mut session =
+        whycodes_session::session::Session::new(dir.path().to_path_buf(), "sys".into());
+    session.add_user_message("fail please");
+    let failed = run_headless_turn(
+        &agent,
+        &mut session,
+        "script",
+        "m",
+        "k",
+        "build",
+        Some(4),
+        OutputFormat::Text,
+        Some(&path),
+    )
+    .await;
+    assert!(failed.is_err());
+    let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(doc["steps"][0]["message"], "fail please");
+    assert!(doc["notes"].as_str().unwrap().contains("boom"));
+}
+
+#[tokio::test]
+async fn generate_refuses_an_atif_trajectory_for_several_prompts() {
+    let home = tempfile::tempdir().unwrap();
+    let mut c = cli(None);
+    c.dir = Some(home.path().display().to_string());
+    c.no_memory = true;
+    let path = home.path().join("t.json");
+    let err = cmd_generate(
+        &c,
+        &["a".into(), "b".into()],
+        Some(1),
+        2,
+        OutputFormat::Text,
+        false,
+        Some(&path),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("--atif-trajectory"), "{err}");
+    assert!(!path.exists());
 }
 
 #[test]
@@ -1629,7 +1726,16 @@ async fn cmd_generate_single_and_parallel_unknown_provider() {
     c.provider = Some("script".into());
     c.dir = Some(home.path().display().to_string());
     c.no_memory = true;
-    let single = cmd_generate(&c, &["hello".into()], Some(1), 1, OutputFormat::Text, false).await;
+    let single = cmd_generate(
+        &c,
+        &["hello".into()],
+        Some(1),
+        1,
+        OutputFormat::Text,
+        false,
+        None,
+    )
+    .await;
     let parallel = cmd_generate(
         &c,
         &["a".into(), "b".into(), "".into()],
@@ -1637,6 +1743,7 @@ async fn cmd_generate_single_and_parallel_unknown_provider() {
         2,
         OutputFormat::Json,
         false,
+        None,
     )
     .await;
     match prev_key {
@@ -2489,7 +2596,16 @@ async fn cmd_generate_empty_prompt_errors() {
     let mut c = cli(None);
     c.plain = true;
     c.no_memory = true;
-    let err = cmd_generate(&c, &[String::new()], Some(1), 1, OutputFormat::Text, false).await;
+    let err = cmd_generate(
+        &c,
+        &[String::new()],
+        Some(1),
+        1,
+        OutputFormat::Text,
+        false,
+        None,
+    )
+    .await;
     assert!(err.is_err(), "{err:?}");
 }
 
@@ -2507,7 +2623,7 @@ async fn cmd_generate_refuses_resume_flags_instead_of_ignoring_them() {
             _ => c.fork_session = true,
         }
         assert_eq!(resume_flag_used(&c), Some(flag));
-        let err = cmd_generate(&c, &prompt, Some(1), 1, OutputFormat::Json, false)
+        let err = cmd_generate(&c, &prompt, Some(1), 1, OutputFormat::Json, false, None)
             .await
             .unwrap_err()
             .to_string();
@@ -2805,6 +2921,7 @@ async fn dispatch_generate_empty_prompt() {
             jobs: 1,
             format: OutputFormat::Text,
             approve_tools: false,
+            atif_trajectory: None,
         },
         &c,
     )
@@ -2843,6 +2960,7 @@ async fn cmd_generate_ollama_reaches_llm_and_fails() {
         1,
         OutputFormat::Json,
         false,
+        None,
     )
     .await;
     let many = cmd_generate(
@@ -2852,6 +2970,7 @@ async fn cmd_generate_ollama_reaches_llm_and_fails() {
         2,
         OutputFormat::Text,
         false,
+        None,
     )
     .await;
     let run = cmd_run(&c, Some("say hi"), Some(1), OutputFormat::Json, false).await;
@@ -3415,9 +3534,17 @@ async fn cmd_generate_with_scripted_llm() {
     c.no_auto_update = true;
     c.dir = Some(home.path().to_string_lossy().into_owned());
     c.provider = Some("anthropic".into());
-    cmd_generate(&c, &["one".into()], Some(1), 1, OutputFormat::Text, false)
-        .await
-        .unwrap();
+    cmd_generate(
+        &c,
+        &["one".into()],
+        Some(1),
+        1,
+        OutputFormat::Text,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     cmd_generate(
         &c,
         &["a".into(), "b".into()],
@@ -3425,6 +3552,7 @@ async fn cmd_generate_with_scripted_llm() {
         2,
         OutputFormat::Json,
         false,
+        None,
     )
     .await
     .unwrap();
@@ -3693,6 +3821,7 @@ async fn cmd_generate_stream_json_and_run_init_agents_md() {
         1,
         OutputFormat::StreamJson,
         false,
+        None,
     )
     .await
     .unwrap();
@@ -3703,6 +3832,7 @@ async fn cmd_generate_stream_json_and_run_init_agents_md() {
         2,
         OutputFormat::StreamJson,
         false,
+        None,
     )
     .await
     .unwrap();
@@ -4758,6 +4888,7 @@ fn runtime_full_pool_for_generate_and_serve() {
             jobs: 2,
             format: OutputFormat::Text,
             approve_tools: false,
+            atif_trajectory: None,
         }
     ))));
     #[cfg(feature = "server")]
@@ -4773,6 +4904,7 @@ fn runtime_full_pool_for_generate_and_serve() {
         jobs: 2,
         format: OutputFormat::Text,
         approve_tools: false,
+        atif_trajectory: None,
     })))
     .unwrap();
     drop(rt);
@@ -4808,6 +4940,7 @@ async fn cmd_generate_fail_scripted_and_no_memory() {
         1,
         OutputFormat::Text,
         false,
+        None,
     )
     .await;
     let err2 = cmd_generate(
@@ -4820,6 +4953,7 @@ async fn cmd_generate_fail_scripted_and_no_memory() {
         2,
         OutputFormat::Json,
         false,
+        None,
     )
     .await;
     unsafe {
@@ -5159,9 +5293,17 @@ async fn cmd_generate_no_memory_flag_and_text_empty_ok() {
     c.dir = Some(home.path().to_string_lossy().into_owned());
     c.provider = Some("anthropic".into());
     unsafe { std::env::set_var("WHYCODES_TEST_LLM", "ok") };
-    cmd_generate(&c, &["hello".into()], Some(1), 1, OutputFormat::Text, false)
-        .await
-        .unwrap();
+    cmd_generate(
+        &c,
+        &["hello".into()],
+        Some(1),
+        1,
+        OutputFormat::Text,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     unsafe {
         std::env::remove_var("WHYCODES_TEST_LLM");
         std::env::remove_var("ANTHROPIC_API_KEY");
@@ -5516,6 +5658,7 @@ async fn cmd_generate_jobs_zero_clamped() {
         0,
         OutputFormat::Text,
         false,
+        None,
     )
     .await
     .unwrap();
@@ -6533,6 +6676,7 @@ async fn cmd_generate_stream_json_fail_and_text_parallel() {
         1,
         OutputFormat::StreamJson,
         false,
+        None,
     )
     .await;
     assert!(err.is_err());
@@ -6546,6 +6690,7 @@ async fn cmd_generate_stream_json_fail_and_text_parallel() {
         2,
         OutputFormat::StreamJson,
         false,
+        None,
     )
     .await;
     assert!(err.is_err());
@@ -6878,9 +7023,17 @@ async fn cmd_generate_no_memory_and_structured_json() {
     c.no_auto_update = true;
     c.dir = Some(home.path().to_string_lossy().into_owned());
     c.provider = Some("anthropic".into());
-    cmd_generate(&c, &["hello".into()], Some(1), 1, OutputFormat::Json, false)
-        .await
-        .unwrap();
+    cmd_generate(
+        &c,
+        &["hello".into()],
+        Some(1),
+        1,
+        OutputFormat::Json,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     cmd_generate(
         &c,
         &["a".into(), "b".into()],
@@ -6888,6 +7041,7 @@ async fn cmd_generate_no_memory_and_structured_json() {
         2,
         OutputFormat::Text,
         false,
+        None,
     )
     .await
     .unwrap();
