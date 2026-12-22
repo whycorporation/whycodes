@@ -945,9 +945,19 @@ pub(crate) async fn run_headless_turn(
     agent_name: &str,
     max_turns: Option<usize>,
     format: OutputFormat,
+    atif: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let session_id = session.id.clone();
+    let recorder = atif.map(|path| {
+        let prompt = last_user_text(session);
+        std::sync::Arc::new(std::sync::Mutex::new(super::atif::AtifRecorder::new(
+            path,
+            &session_id,
+            model,
+            &prompt,
+        )))
+    });
     let cwd = session.project_path.display().to_string();
 
     if format == OutputFormat::StreamJson {
@@ -965,7 +975,11 @@ pub(crate) async fn run_headless_turn(
 
     // Drain TurnEvents → CiEvent while the agent runs.
     let stream = format == OutputFormat::StreamJson;
+    let drain_recorder = recorder.clone();
     let (drain_done, drain) = spawn_event_drain(event_rx, move |ev| {
+        if let Some(rec) = &drain_recorder {
+            lock_recorder(rec).on_event(&ev);
+        }
         if !stream {
             return;
         }
@@ -991,6 +1005,9 @@ pub(crate) async fn run_headless_turn(
         .await;
 
     finish_event_drain(drain_done, drain).await;
+    if let Some(rec) = &recorder {
+        lock_recorder(rec).finish(turn_result.as_ref().err().map(|e| e.to_string()).as_deref());
+    }
 
     let duration_ms = started.elapsed().as_millis() as u64;
     let meta = ResultMeta {
@@ -1008,6 +1025,26 @@ pub(crate) async fn run_headless_turn(
 
     emit_turn_outcome(format, turn_result.map_err(|e| e.to_string()), meta)
         .map_err(|m| anyhow::anyhow!("{}", m))
+}
+
+/// The prompt the session's last user message holds (the run's task).
+fn last_user_text(session: &whycodes_session::session::Session) -> String {
+    session
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == whycodes_core::types::Role::User)
+        .and_then(|m| m.content.as_text())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A recorder whose lock a panicking drain poisoned still holds what it had.
+fn lock_recorder(
+    rec: &std::sync::Mutex<super::atif::AtifRecorder>,
+) -> std::sync::MutexGuard<'_, super::atif::AtifRecorder> {
+    rec.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(crate) fn emit_turn_outcome(
