@@ -3390,6 +3390,23 @@ approval_mode = \"manual\"
 }
 
 #[test]
+fn a_provider_table_without_name_takes_its_key() {
+    let global = crate::load::parse_global_text(
+        "[providers.hlb]\nbase_url = \"http://127.0.0.1:9/v1\"\n\n[providers.other]\nname = \"openai\"\n",
+    )
+    .unwrap();
+    assert_eq!(global.providers["hlb"].name, "hlb");
+    assert_eq!(global.providers["other"].name, "openai");
+
+    let project = crate::load::parse_project_text(
+        "[providers.local]\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+        std::path::Path::new("whycodes.toml"),
+    )
+    .unwrap();
+    assert_eq!(project.providers["local"].name, "local");
+}
+
+#[test]
 fn update_global_writes_only_the_edit_to_the_global_file() {
     with_isolated_home(|home| {
         // Old schema (forces the migrate rewrite) and a placeholder secret.

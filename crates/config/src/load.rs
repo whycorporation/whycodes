@@ -104,12 +104,17 @@ pub(crate) fn fold_tmp_cleanup(
 /// without `name` takes the key as its name.
 pub(crate) fn parse_global_text(content: &str) -> Result<Config> {
     let mut cfg: Config = toml::from_str(content).map_err(|e| toml_err(e.to_string()))?;
+    fill_provider_names(&mut cfg);
+    Ok(cfg)
+}
+
+/// A `[providers.<key>]` table without `name` is named by its key.
+fn fill_provider_names(cfg: &mut Config) {
     for (key, provider) in &mut cfg.providers {
         if provider.name.is_empty() {
             provider.name = key.clone();
         }
     }
-    Ok(cfg)
 }
 
 /// A project overlay text as the layer `load_layered` merges: schema bumped,
@@ -119,6 +124,7 @@ pub(crate) fn parse_project_text(
     path: &Path,
 ) -> std::result::Result<Config, toml::de::Error> {
     let mut project = toml::from_str::<Config>(content)?;
+    fill_provider_names(&mut project);
     clear_unset_default_agent(&mut project, content);
     if project.schema_version < CONFIG_SCHEMA_VERSION {
         project.schema_version = CONFIG_SCHEMA_VERSION;
