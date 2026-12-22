@@ -87,6 +87,9 @@ pub struct Agent {
     /// `[session] stream_retry_secs`: window for re-sending a step whose
     /// stream dropped mid-response (default 60s). Zero = off.
     stream_retry: std::time::Duration,
+    /// `[session] rate_limit_wait_secs`: how long a 429 on opening a step's
+    /// stream keeps being retried. Zero = the transport's usual budget.
+    rate_limit_wait: std::time::Duration,
     /// Longest silence between stream events before the step counts as a
     /// dropped stream (retried like one). A proxy that stops sending without
     /// closing used to hold the turn until Esc.
@@ -516,6 +519,7 @@ impl Agent {
             model_race: "off".into(),
             race_after: std::time::Duration::from_millis(800),
             stream_retry: std::time::Duration::from_secs(60),
+            rate_limit_wait: std::time::Duration::ZERO,
             stream_idle: STREAM_IDLE,
             fallback_models: Vec::new(),
             fallback_config_keys: std::collections::HashMap::new(),
@@ -794,6 +798,7 @@ impl Agent {
         self.price_overrides = price_overrides_from_config(&config.pricing);
         self.race_after = std::time::Duration::from_millis(config.session.race_after_ms);
         self.stream_retry = std::time::Duration::from_secs(config.session.stream_retry_secs);
+        self.rate_limit_wait = std::time::Duration::from_secs(config.session.rate_limit_wait_secs);
         self.fallback_models = config.session.fallback_models.clone();
         self.fallback_config_keys = config
             .providers

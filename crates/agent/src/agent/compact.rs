@@ -113,6 +113,7 @@ fn summary_transport(
             max_backoff: std::time::Duration::from_secs(3),
             max_elapsed: std::time::Duration::from_secs(90),
             full_jitter: true,
+            rate_limit_wait: std::time::Duration::ZERO,
         },
     }
 }

@@ -242,6 +242,9 @@ impl Config {
         if other.session.stream_retry_secs != default_stream_retry_secs() {
             self.session.stream_retry_secs = other.session.stream_retry_secs;
         }
+        if other.session.rate_limit_wait_secs != 0 {
+            self.session.rate_limit_wait_secs = other.session.rate_limit_wait_secs;
+        }
         if other.session.response_cache != default_response_cache() {
             self.session.response_cache = other.session.response_cache.clone();
         }

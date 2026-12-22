@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 use tracing::{info, warn};
 
-use crate::error_class::{ClassifiedError, classify};
+use crate::error_class::{ClassifiedError, ErrorKind, classify};
 
 /// Default extra attempts after the first failure (4 tries total).
 pub const DEFAULT_MAX_RETRIES: usize = 3;
@@ -36,6 +36,11 @@ pub struct RetryPolicy {
     pub max_elapsed: Duration,
     /// Full jitter: sleep uniform random in `[0, computed_backoff]`.
     pub full_jitter: bool,
+    /// How long a rate limit (429) may keep being retried, counted from the
+    /// first attempt, past `max_retries` and `max_elapsed`. Zero keeps the
+    /// ordinary budget. A limit whose wait the provider says is too long
+    /// (not retryable) is never waited out.
+    pub rate_limit_wait: Duration,
 }
 
 impl Default for RetryPolicy {
@@ -46,6 +51,7 @@ impl Default for RetryPolicy {
             max_backoff: Duration::from_millis(DEFAULT_MAX_DELAY_MS),
             max_elapsed: Duration::from_millis(DEFAULT_MAX_ELAPSED_MS),
             full_jitter: true,
+            rate_limit_wait: Duration::ZERO,
         }
     }
 }
@@ -59,6 +65,7 @@ impl RetryPolicy {
             max_backoff: Duration::from_millis(20),
             max_elapsed: Duration::from_secs(2),
             full_jitter: false,
+            rate_limit_wait: Duration::ZERO,
         }
     }
 
@@ -157,9 +164,13 @@ where
                 // `attempt` is 1-based try count; retries already used = attempt - 1.
                 // The first failure always gets its retry: a gateway timeout
                 // (524 after ~125 s) spends the whole budget on one attempt.
-                let allow = classified.retryable
-                    && (attempt - 1) < policy.max_retries
-                    && (attempt == 1 || started.elapsed() < policy.max_elapsed);
+                let waiting_out_limit = classified.retryable
+                    && classified.kind == ErrorKind::RateLimited
+                    && started.elapsed() < policy.rate_limit_wait;
+                let allow = waiting_out_limit
+                    || (classified.retryable
+                        && (attempt - 1) < policy.max_retries
+                        && (attempt == 1 || started.elapsed() < policy.max_elapsed));
 
                 if !allow {
                     log_retry_give_up(
@@ -176,7 +187,12 @@ where
 
                 let delay = policy.sleep_duration(attempt, &classified);
                 // Zero only on that first retry past the budget: it goes at once.
-                let remaining = policy.max_elapsed.saturating_sub(started.elapsed());
+                let budget = if waiting_out_limit {
+                    policy.rate_limit_wait
+                } else {
+                    policy.max_elapsed
+                };
+                let remaining = budget.saturating_sub(started.elapsed());
                 let delay = delay.min(remaining);
 
                 log_retry_again(RetryAgainFields {
