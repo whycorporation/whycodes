@@ -81,7 +81,7 @@ Everything lands through a PR whose required checks actually run.
    wait for Lint / Test (linux) / Coverage / Build (linux), merge.
 3. **Tag the merge commit**, not the bump commit:
    `git tag -a vX.Y.Z <merge-sha> && git push origin vX.Y.Z`.
-   That starts `.github/workflows/release.yml` (4 targets + publish + landing).
+   That starts `.github/workflows/release.yml` (5 targets + publish + landing).
    Do **not** re-tag if a job fails.
    Then publish the same commit to crates.io:
    `git worktree add --detach ../whycodes-publish vX.Y.Z`, then
