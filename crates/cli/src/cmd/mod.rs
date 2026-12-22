@@ -2,6 +2,7 @@
 use crate::{Cli, Commands};
 
 mod acp;
+pub(crate) mod atif;
 pub(crate) mod auth;
 pub(crate) mod complete;
 pub(crate) mod config;
@@ -70,9 +71,19 @@ pub(crate) async fn dispatch_command(cmd: &Commands, cli: &Cli) -> anyhow::Resul
             jobs,
             format,
             approve_tools,
+            atif_trajectory,
         } => {
             let prompt = helpers::stdin_prompts(prompt, helpers::read_stdin)?;
-            run::cmd_generate(cli, &prompt, *max_turns, *jobs, *format, *approve_tools).await
+            run::cmd_generate(
+                cli,
+                &prompt,
+                *max_turns,
+                *jobs,
+                *format,
+                *approve_tools,
+                atif_trajectory.as_deref(),
+            )
+            .await
         }
         Commands::Acp => acp::cmd_acp(cli).await,
         Commands::Pr { title, base } => {

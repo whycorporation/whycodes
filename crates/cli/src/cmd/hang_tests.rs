@@ -62,6 +62,7 @@ fn short_commands_are_debug_config_session() {
         jobs: 1,
         format: whycodes_protocol::OutputFormat::Text,
         approve_tools: false,
+        atif_trajectory: None,
     }))));
     assert!(!is_short_command(&cli(Some(Commands::Acp))));
     assert!(!is_short_command(&cli(Some(Commands::Pr {

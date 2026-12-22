@@ -222,6 +222,19 @@ include a `slop` field (`delta_loc`, `verbosity`, `erosion`, `verdict`,
 `hotspots`, `unparsed_files`). See [Code slop](#code-slop).
 The last event is always `result` (with `is_error` and optional `error`).
 
+`generate --atif-trajectory <file>` also writes the run as an ATIF
+trajectory (Agent Trajectory Interchange Format, the JSON that Harbor-based
+benchmarks read): the prompt, then one step per model call with its text,
+reasoning, tool calls, tool results and token usage. It works with every
+`--format` and takes one prompt. The file is rewritten whenever a call ends
+or a tool finishes, so a run stopped at a time limit still leaves a valid
+trajectory; a failed run says why in `notes`.
+
+```bash
+whycodes generate "Fix the failing test" --format stream-json --approve-tools \
+  --atif-trajectory /logs/agent/trajectory.json
+```
+
 Structured formats cannot prompt on stdin. Permission `ask` is **denied**
 (the tool result is `is_error` and stamped `denied:headless`) unless the
 project `[permission]` already `allow`s that tool, or you pass

@@ -637,6 +637,7 @@ pub(crate) async fn cmd_run(
             1,
             format,
             approve_tools,
+            None,
         )
         .await;
     }
@@ -1704,8 +1705,9 @@ pub(crate) async fn cmd_generate(
     jobs: usize,
     format: OutputFormat,
     approve_tools: bool,
+    atif: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
-    let result = generate_prompts(cli, prompts, max_turns, jobs, format, approve_tools).await;
+    let result = generate_prompts(cli, prompts, max_turns, jobs, format, approve_tools, atif).await;
     // Post-turn memory work runs on spawned tasks; returning drops the runtime
     // and would cancel it halfway.
     whycodes_agent::memory_retain::finish_post_turn_retain(GENERATE_MEMORY_WAIT).await;
@@ -1719,9 +1721,16 @@ async fn generate_prompts(
     jobs: usize,
     format: OutputFormat,
     approve_tools: bool,
+    atif: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
     if let Some(flag) = resume_flag_used(cli) {
         return emit_headless_setup_error(format, &generate_resume_message(flag));
+    }
+    if atif.is_some() && should_fan_out(prompts) {
+        return emit_headless_setup_error(
+            format,
+            "--atif-trajectory records one run; give one prompt, not several",
+        );
     }
     let project_dir = resolve_dir(cli);
     let mut config = Config::load_layered(&project_dir)
@@ -1842,6 +1851,7 @@ async fn generate_prompts(
         &agent_name,
         max_turns,
         format,
+        atif,
     )
     .await
 }
