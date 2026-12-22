@@ -191,6 +191,11 @@ pub enum Commands {
         /// (default is fail-closed: deny and stamp `denied:headless`)
         #[arg(long = "approve-tools")]
         approve_tools: bool,
+
+        /// Write the run as an ATIF trajectory (Agent Trajectory Interchange
+        /// Format) to this file, kept current while the run goes on. One prompt only
+        #[arg(long = "atif-trajectory", value_name = "FILE")]
+        atif_trajectory: Option<std::path::PathBuf>,
     },
 
     /// Agent Client Protocol server on stdio, for editors (Zed, Neovim, …)
