@@ -35,7 +35,13 @@ jobs:
             # Link against glibc 2.17 symbols (cargo-zigbuild). A native build
             # inherits the runner's glibc 2.39 and fails on Ubuntu 20.04 /
             # RHEL 8, and warns on 22.04 (pidfd_spawnp@GLIBC_2.39).
-            zig_glibc: "2.17"
+            zig_target: x86_64-unknown-linux-gnu.2.17
+          # Static musl binary: runs on any x86_64 Linux, Alpine and other
+          # musl images included, where the glibc build cannot start.
+          # Benchmark containers install it from the release by URL.
+          - target: x86_64-unknown-linux-musl
+            runner: self-hosted
+            zig_target: x86_64-unknown-linux-musl
           # Apple/Windows still need GitHub-hosted (or extra self-hosted runners).
           - target: aarch64-apple-darwin
             runner: macos-latest
@@ -61,22 +67,22 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Build
-        if: ${{ !matrix.zig_glibc }}
+        if: ${{ !matrix.zig_target }}
         env:
           # Homebrew bottles/prebuilts should not require the latest macOS SDK.
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macosx_deployment_target }}
         run: cargo build --release --locked -p whycodes-cli --features bundled-sqlite --target ${{ matrix.target }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        if: ${{ matrix.zig_glibc }}
+        if: ${{ matrix.zig_target }}
         with:
           python-version: "3.12"
-      - name: Build (zig, glibc ${{ matrix.zig_glibc }})
-        if: ${{ matrix.zig_glibc }}
+      - name: Build (zig, ${{ matrix.zig_target }})
+        if: ${{ matrix.zig_target }}
         # Output still lands in target/<target>/release, so packaging is shared.
         run: |
           python -m pip install ziglang==0.17.0 cargo-zigbuild==0.24.0
-          cargo zigbuild --release --locked -p whycodes-cli --features bundled-sqlite --target ${{ matrix.target }}.${{ matrix.zig_glibc }}
+          cargo zigbuild --release --locked -p whycodes-cli --features bundled-sqlite --target ${{ matrix.zig_target }}
 
       # One archive per target, named so the installers can construct the URL
       # from `uname`/`$PROCESSOR_ARCHITECTURE` without consulting an index.

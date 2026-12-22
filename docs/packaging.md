@@ -14,6 +14,12 @@ x86_64 is also wired; Linux aarch64 still needs a prebuild. The Linux binary is
 built with `cargo zigbuild --target x86_64-unknown-linux-gnu.2.17`, so it
 needs glibc 2.17+ (CentOS 7 and newer) instead of the runner's glibc.
 
+Releases also carry `whycodes-x86_64-unknown-linux-musl.tar.gz`, a static
+musl build (`cargo zigbuild --target x86_64-unknown-linux-musl`) that runs
+on any x86_64 Linux, Alpine included. The installers keep the glibc build;
+benchmark containers and other images without glibc take the musl archive
+by URL.
+
 ```bash
 brew tap whycorporation/whycodes https://github.com/whycorporation/whycodes
 brew install whycorporation/whycodes/whycodes
