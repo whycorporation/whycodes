@@ -133,6 +133,29 @@ where
     .await
 }
 
+/// The wait budget a failed attempt may still retry within, or `None` to
+/// give up. Not generic, so coverage counts it once rather than per caller.
+fn retry_budget(
+    policy: &RetryPolicy,
+    classified: &ClassifiedError,
+    attempt: usize,
+    elapsed: Duration,
+) -> Option<Duration> {
+    if !classified.retryable {
+        return None;
+    }
+    // A rate limit may be waited out past the retry count.
+    if classified.kind == ErrorKind::RateLimited && elapsed < policy.rate_limit_wait {
+        return Some(policy.rate_limit_wait);
+    }
+    // `attempt` is 1-based; retries already used = attempt - 1. The first
+    // failure always gets its retry: a gateway timeout (524 after ~125 s)
+    // spends the whole budget on one attempt.
+    let allow =
+        (attempt - 1) < policy.max_retries && (attempt == 1 || elapsed < policy.max_elapsed);
+    allow.then_some(policy.max_elapsed)
+}
+
 /// Execute an async LLM open/complete with professional retry semantics.
 ///
 /// `op` is a short label for logs (`stream_open`, `complete`, …).
@@ -161,18 +184,8 @@ where
             Err(e) => {
                 let classified = classify(&e);
                 let attempt_ms = attempt_t0.elapsed().as_millis() as u64;
-                // `attempt` is 1-based try count; retries already used = attempt - 1.
-                // The first failure always gets its retry: a gateway timeout
-                // (524 after ~125 s) spends the whole budget on one attempt.
-                let waiting_out_limit = classified.retryable
-                    && classified.kind == ErrorKind::RateLimited
-                    && started.elapsed() < policy.rate_limit_wait;
-                let allow = waiting_out_limit
-                    || (classified.retryable
-                        && (attempt - 1) < policy.max_retries
-                        && (attempt == 1 || started.elapsed() < policy.max_elapsed));
-
-                if !allow {
+                let Some(budget) = retry_budget(policy, &classified, attempt, started.elapsed())
+                else {
                     log_retry_give_up(
                         op,
                         attempt,
@@ -183,15 +196,10 @@ where
                         started.elapsed().as_millis(),
                     );
                     return Err(e);
-                }
+                };
 
                 let delay = policy.sleep_duration(attempt, &classified);
                 // Zero only on that first retry past the budget: it goes at once.
-                let budget = if waiting_out_limit {
-                    policy.rate_limit_wait
-                } else {
-                    policy.max_elapsed
-                };
                 let remaining = budget.saturating_sub(started.elapsed());
                 let delay = delay.min(remaining);
 
