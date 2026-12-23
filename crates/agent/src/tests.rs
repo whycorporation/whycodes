@@ -840,17 +840,17 @@ fn doom_loop_trips_on_third_identical_call() {
         &recent,
         std::slice::from_ref(&tc)
     ));
-    recent.push_back(format!(
-        "read|{}",
-        serde_json::to_string(&tc.arguments).unwrap()
+    recent.push_back((
+        format!("read|{}", serde_json::to_string(&tc.arguments).unwrap()),
+        0,
     ));
     assert!(!crate::agent::would_doom_loop(
         &recent,
         std::slice::from_ref(&tc)
     ));
-    recent.push_back(format!(
-        "read|{}",
-        serde_json::to_string(&tc.arguments).unwrap()
+    recent.push_back((
+        format!("read|{}", serde_json::to_string(&tc.arguments).unwrap()),
+        0,
     ));
     // 2 recent + 1 new = 3 → trip
     assert!(crate::agent::would_doom_loop(
@@ -878,7 +878,7 @@ fn doom_loop_ignores_mixed_batch() {
     ];
     let mut recent = VecDeque::new();
     for _ in 0..5 {
-        recent.push_back("read|{}".into());
+        recent.push_back(("read|{}".into(), 0));
     }
     assert!(!crate::agent::would_doom_loop(&recent, &calls));
 }
