@@ -166,17 +166,32 @@ fn tool_signatures_and_doom_loop() {
     // empty calls → false
     assert!(!would_doom_loop(&recent, &[]));
 
-    // push two identical signatures, then a third call trips the threshold
-    recent.push_back(tool_call_signature(&a));
-    recent.push_back(tool_call_signature(&a));
+    // push two identical signatures with the same output, then a third call
+    // trips the threshold
+    recent.push_back((tool_call_signature(&a), 7));
+    recent.push_back((tool_call_signature(&a), 7));
     assert!(would_doom_loop(&recent, std::slice::from_ref(&a)));
     // batch of identical calls counts as the same signature repeated
     assert!(would_doom_loop(&recent, &[a.clone(), a.clone()]));
     // an intervening different signature resets the run
     let mut recent2 = VecDeque::new();
-    recent2.push_back(tool_call_signature(&a));
-    recent2.push_back(tool_call_signature(&b));
+    recent2.push_back((tool_call_signature(&a), 7));
+    recent2.push_back((tool_call_signature(&b), 7));
     assert!(!would_doom_loop(&recent2, std::slice::from_ref(&a)));
+
+    // the same command whose output keeps changing is progress, not a loop:
+    // polling a running build repeats the call on purpose
+    let mut polling = VecDeque::new();
+    polling.push_back((tool_call_signature(&a), 1));
+    polling.push_back((tool_call_signature(&a), 2));
+    assert!(!would_doom_loop(&polling, std::slice::from_ref(&a)));
+    // once the output stops moving, the run counts again
+    polling.push_back((tool_call_signature(&a), 2));
+    assert!(would_doom_loop(&polling, std::slice::from_ref(&a)));
+
+    // distinct contents hash apart; the same content hashes the same
+    assert_eq!(tool_result_digest("same"), tool_result_digest("same"));
+    assert_ne!(tool_result_digest("one"), tool_result_digest("two"));
 }
 
 #[test]
