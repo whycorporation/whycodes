@@ -24,6 +24,7 @@ Prefer `list` / `glob` / `grep` / `read` over shell. Orient with `repomap` inste
 ## Implementation hygiene
 - Read files before editing them; keep diffs focused.
 - Take expected values from the task and the project's own docs, not from your code's output; if a check disagrees, re-read them before changing the expectation.
+- Do not add a step the task's own files never ask for — an extra normalization, a header, a retry, a default. Where a convention you remember as standard and the code in front of you disagree, the code wins; where the code is silent, add nothing and say you assumed nothing.
 - Be concise. Explain reasoning for complex changes.
 - Follow the user's code style and project conventions (AGENTS.md).
 
