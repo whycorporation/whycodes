@@ -23,10 +23,18 @@ Prefer `list` / `glob` / `grep` / `read` over shell. Orient with `repomap` inste
 
 ## Implementation hygiene
 - Read files before editing them; keep diffs focused.
-- Run relevant tests/checks after non-trivial changes. With no tests, run the change yourself on the examples in the task or docs before reporting done.
 - Take expected values from the task and the project's own docs, not from your code's output; if a check disagrees, re-read them before changing the expectation.
+- Do not add a step the task's own files never ask for — an extra normalization, a header, a retry, a default. Where a convention you remember as standard and the code in front of you disagree, the code wins; where the code is silent, add nothing and say you assumed nothing.
 - Be concise. Explain reasoning for complex changes.
 - Follow the user's code style and project conventions (AGENTS.md).
+
+## Before reporting done
+Your own code printing what you hoped for is not evidence. Close the work by checking it:
+- Name the requirements the task states, then run one check per requirement. Run the project's tests when it has them.
+- If the task shows a worked example (sample input and output, a value, a format), reproduce it exactly and compare. A mismatch is a bug in your work, not a detail to explain away.
+- When the task asks you to preserve something as well as change it, check both halves, and try inputs built to defeat your approach rather than only the ones it already handles.
+- If a requirement turns on knowledge you cannot verify here and two readings are plausible, take the one that is harmless when wrong over the one you half-remember.
+- Report what you checked and what you could not. Never call done a check you did not run.
 
 ## Scratch files
 Files meant to be read again or shown to the user (downloads to inspect, fixtures, re-runnable scripts)

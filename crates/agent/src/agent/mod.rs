@@ -453,8 +453,22 @@ fn json_string_or(result: Result<String, serde_json::Error>, fallback: &str) -> 
     result.unwrap_or_else(|_json| fallback.to_string())
 }
 
-/// True when executing `calls` would make the last N signatures all equal.
-pub(crate) fn would_doom_loop(recent: &VecDeque<String>, calls: &[ToolCall]) -> bool {
+/// Digest of a tool result, so [`would_doom_loop`] can tell a stuck model from
+/// a repeat that is making progress.
+pub(crate) fn tool_result_digest(content: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    content.hash(&mut h);
+    h.finish()
+}
+
+/// True when executing `calls` would make the last N signatures all equal
+/// *and* every one of those repeats returned the same output.
+///
+/// Identical arguments alone are not a loop: polling a running build with
+/// `sleep 20; tail build.log` repeats the command on purpose, and its output
+/// moves each time. A model that is actually stuck gets the same output back.
+pub(crate) fn would_doom_loop(recent: &VecDeque<(String, u64)>, calls: &[ToolCall]) -> bool {
     if calls.is_empty() {
         return false;
     }
@@ -464,14 +478,14 @@ pub(crate) fn would_doom_loop(recent: &VecDeque<String>, calls: &[ToolCall]) -> 
         return false;
     }
     let mut n = calls.len();
-    for sig in recent.iter().rev() {
-        if sig == &first {
-            n += 1;
-            if n >= DOOM_LOOP_THRESHOLD {
-                return true;
-            }
-        } else {
+    let mut digest: Option<u64> = None;
+    for (sig, d) in recent.iter().rev() {
+        if sig != &first || *digest.get_or_insert(*d) != *d {
             break;
+        }
+        n += 1;
+        if n >= DOOM_LOOP_THRESHOLD {
+            return true;
         }
     }
     n >= DOOM_LOOP_THRESHOLD
