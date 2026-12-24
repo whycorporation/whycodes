@@ -14,7 +14,7 @@ use crate::tool_stream::ToolCallAssembler;
 
 use super::{
     Agent, DOOM_LOOP_THRESHOLD, MAX_CONSECUTIVE_COMPACT_FAILURES, append_request_user_suffix,
-    settle_checkpoint_rewind, tool_call_signature, would_doom_loop,
+    settle_checkpoint_rewind, tool_call_signature, tool_result_digest, would_doom_loop,
 };
 
 impl Agent {
@@ -221,7 +221,7 @@ impl Agent {
         // Steps refused as a doom loop this turn; the turn ends at the cap.
         let mut doom_refusals: u32 = 0;
         // Recent tool signatures for doom-loop detection.
-        let mut recent_tool_sigs: VecDeque<String> = VecDeque::with_capacity(8);
+        let mut recent_tool_sigs: VecDeque<(String, u64)> = VecDeque::with_capacity(8);
         // Autocompact circuit breaker: stop retrying after N ineffective passes.
         let mut compact_failures: u32 = 0;
         let mut compact_paused = false;
@@ -1085,7 +1085,8 @@ impl Agent {
                         is_error: true,
                     });
                     let sig = tool_call_signature(tc);
-                    recent_tool_sigs.push_back(sig);
+                    let digest = tool_result_digest(&refused[refused.len() - 1].content);
+                    recent_tool_sigs.push_back((sig, digest));
                     while recent_tool_sigs.len() > 16 {
                         recent_tool_sigs.pop_front();
                     }
@@ -1138,7 +1139,12 @@ impl Agent {
                 let tool_batch_ms = tool_t0.elapsed().as_millis();
                 for tc in &tool_calls {
                     let sig = tool_call_signature(tc);
-                    recent_tool_sigs.push_back(sig);
+                    let digest = results
+                        .iter()
+                        .find(|r| r.tool_call_id == tc.id)
+                        .map(|r| tool_result_digest(&r.content))
+                        .unwrap_or_default();
+                    recent_tool_sigs.push_back((sig, digest));
                     while recent_tool_sigs.len() > 16 {
                         recent_tool_sigs.pop_front();
                     }
