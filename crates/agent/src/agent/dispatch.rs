@@ -1253,7 +1253,11 @@ impl Agent {
                         .with_memory_project(project_path.clone())
                         // The parent's index covers the main checkout and
                         // never sees a worktree's edits; tools walk instead.
-                        .with_file_index(if use_worktrees { None } else { file_index.clone() })
+                        .with_file_index(if use_worktrees {
+                            None
+                        } else {
+                            file_index.clone()
+                        })
                         .with_panel(panel.clone())
                         .with_swarm_hub(Some(hub.clone()))
                         .with_steer(steer.clone(), worker_id.clone())
@@ -1305,8 +1309,11 @@ impl Agent {
                     persist_structured(&project_path, &worker_id, &result);
                 }
                 let note = structured_note(&worker_id, &result);
-                let (success, body, worker_usage) =
-                    (result.success, format!("{}{note}", result.output), result.usage);
+                let (success, body, worker_usage) = (
+                    result.success,
+                    format!("{}{note}", result.output),
+                    result.usage,
+                );
                 match &events_tx {
                     Some(tx) => match tx.send(TurnEvent::Subagent {
                         id: worker_id.clone(),

@@ -857,7 +857,7 @@ impl StreamSpeed {
     /// Output tokens per second, once enough generation was observed.
     pub fn tokens_per_second(&self) -> Option<f64> {
         let enough = self.ms >= MIN_SPEED_WINDOW_MS && self.tokens > 0;
-        enough.then(|| self.tokens as f64 * 1000.0 / self.ms as f64)
+        enough.then_some(self.tokens as f64 * 1000.0 / self.ms as f64)
     }
 }
 
