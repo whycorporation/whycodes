@@ -226,6 +226,32 @@ fn system_prompt_for_known_and_unknown_agents() {
 }
 
 #[test]
+fn unattended_prompt_drops_only_what_needs_a_user() {
+    // An edit to build.txt must not silently turn a replacement into a no-op.
+    for (interactive, _) in INTERACTIVE_PROMPT_PARTS {
+        assert_eq!(
+            DEFAULT_SYSTEM_PROMPT.matches(interactive).count(),
+            1,
+            "{interactive}"
+        );
+    }
+    let out = Agent::without_interactive_parts(&format!("{DEFAULT_SYSTEM_PROMPT}\n\n# AGENTS"));
+    for gone in ["`question`", "Ctrl+T", "live at the top"] {
+        assert!(!out.contains(gone), "{gone}");
+    }
+    for kept in [
+        "## Before reporting done",
+        "## Task list",
+        "Retry a few times",
+        "\n\n# AGENTS",
+    ] {
+        assert!(out.contains(kept), "{kept}");
+    }
+    let custom = "Use `question`. ## Mode switches";
+    assert_eq!(Agent::without_interactive_parts(custom), custom);
+}
+
+#[test]
 fn prompt_overlays_append_provider_then_model() {
     let mut overlays = whycodes_config::SystemPromptOverlays::default();
     overlays.providers.insert("xai".into(), "be terse".into());

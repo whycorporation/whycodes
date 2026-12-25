@@ -1917,8 +1917,10 @@ pub(crate) fn hide_question_tool(info: &mut AgentInfo) {
 }
 
 /// Tell the model a structured run has no one to ask, so it decides and
-/// finishes instead of stopping on a clarifying question.
+/// finishes instead of stopping on a clarifying question, and drop the
+/// built-in instructions that rely on one.
 pub(crate) fn with_non_interactive_note(prompt: String) -> String {
+    let prompt = Agent::without_interactive_parts(&prompt);
     format!(
         "{prompt}\n\n# Non-interactive run\nNo one can answer questions or approve a plan during this run. \
          Do not ask the user; make reasonable assumptions, complete the task, then report what you did."
