@@ -1543,6 +1543,21 @@ The same data showed that the fixed part of a request (system prompt and tool
 schemas, about 4.2k tokens) was 9–19% of the input on the two largest runs and
 is nearly always read from the cache, so trimming it is worth much less.
 
+**Telling the model about the time limit (2026-12-26).** Most unsolved tasks in
+the same benchmark data were killed at their time limit, many before the
+requested file existed. Two open-ended tasks (a 300-city tour, packing 120
+items), each run killed after 100 s on a live model, six runs per cell:
+
+| | Tour: valid file | Packing: valid file | Killed |
+|---|---|---|---|
+| no limit given | 0 of 6 | 3 of 6 | 6 of 12 |
+| `generate --time-limit 90` | **5 of 6** | **6 of 6** | 0 of 12 |
+
+All six packings with the limit reached the proven optimum (44 bins). One of
+the five tours was valid but poor (length 163,818 against 13,015–16,005). Two
+prompt rules tried first ("write a first version early", "delete build
+leftovers") made no clear difference and were not added.
+
 ## Token accounting reconciliation (2026-08-14)
 
 Providers report usage; we persist those numbers (not the char/4 heuristic)

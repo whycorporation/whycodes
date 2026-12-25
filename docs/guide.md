@@ -166,6 +166,14 @@ an optional cap with **no default**. Interactive TUI / `whycodes run` ignores
 `--max-turns`: the agent runs until it finishes, you cancel, or
 the doom-loop guard trips.
 
+`generate --time-limit <SECS>` ends the run after that many seconds, even in
+the middle of a command or a model reply, and exits 0 with what is done. The
+model is told the limit at the start and what is left at 50, 75 and 90 %, so it
+writes a usable result first and improves it after. Use it when something
+outside (a CI job, a benchmark) would kill the run anyway, with a value a
+little under that limit. Local setup before the first model request is not
+counted.
+
 ```bash
 whycodes -d ./my-project
 whycodes generate "Explain the error handling in main.rs" -d ./my-project

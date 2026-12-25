@@ -79,9 +79,23 @@ impl Agent {
         self.run_prompt_hooks(session, &prompt).await?;
         let usage_before = session.usage.clone();
         let cancel = opts.cancel.clone();
-        let reply = match self.run_turn_steps(session, opts).await {
-            Ok(reply) => reply,
-            Err(e) => {
+        let events = opts.events.clone();
+        let steps = Box::pin(self.run_turn_steps(session, opts));
+        let outcome = match self.time_limit {
+            // Dropping the steps stops a running command or model reply too.
+            Some(limit) => tokio::time::timeout(limit, steps).await.map_err(|_| limit),
+            None => Ok(steps.await),
+        };
+        let reply = match outcome {
+            Ok(Ok(reply)) => reply,
+            Err(limit) => {
+                self.abort_speculative_summary();
+                let note = crate::time_limit::stopped_note(limit);
+                tracing::warn!("turn reached its time limit");
+                emit(&events, TurnEvent::Status(note.clone()));
+                format!("[{note}]")
+            }
+            Ok(Err(e)) => {
                 // Esc: the summary prepared for this turn's compaction would
                 // run on for up to a minute, paid for and never read.
                 if is_cancelled(&cancel) {
@@ -218,6 +232,10 @@ impl Agent {
         // Latency: wall clock for the whole user turn (all LLM steps + tools).
         let user_turn_t0 = Instant::now();
         let mut ttft_ms: Option<u128> = None;
+        // Tells the model how much of `generate --time-limit` is left.
+        let mut time_notes = self
+            .time_limit
+            .map(|total| crate::time_limit::TimeNotes::new(user_turn_t0, total));
         // Steps refused as a doom loop this turn; the turn ends at the cap.
         let mut doom_refusals: u32 = 0;
         // Recent tool signatures for doom-loop detection.
@@ -291,6 +309,10 @@ impl Agent {
                 emit(&events, TurnEvent::Status(note.clone()));
                 append_step_text(&mut final_text, &format!("[{note}]"));
                 break;
+            }
+
+            if let Some(note) = time_notes.as_mut().and_then(|n| n.due(Instant::now())) {
+                session.add_agent_note(&note);
             }
 
             // Always shrink oversized / old tool dumps before prefill (cheap).

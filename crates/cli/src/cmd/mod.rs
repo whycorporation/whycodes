@@ -72,6 +72,7 @@ pub(crate) async fn dispatch_command(cmd: &Commands, cli: &Cli) -> anyhow::Resul
             format,
             approve_tools,
             atif_trajectory,
+            time_limit: _, // read from `cli` (`time_limit_flag`)
         } => {
             let prompt = helpers::stdin_prompts(prompt, helpers::read_stdin)?;
             run::cmd_generate(

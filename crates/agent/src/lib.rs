@@ -36,6 +36,7 @@ pub mod swarm_worktree;
 #[cfg(test)]
 mod tests;
 pub mod thinking_acc;
+pub mod time_limit;
 pub mod title;
 mod tool_policy;
 pub mod tool_stream;

@@ -1781,6 +1781,7 @@ async fn generate_prompts(
             &agent_name,
             &api_key,
             max_turns,
+            time_limit_flag(cli),
             jobs.max(1),
             format,
             &project_dir,
@@ -1814,6 +1815,7 @@ async fn generate_prompts(
     agent.background_registry().keep_jobs_on_exit();
     apply_sticky_credential(&agent, &provider, &config, &api_key);
     maybe_inject_test_llm(&mut agent, &provider);
+    agent.set_time_limit(time_limit_flag(cli));
     let system_prompt = with_project_memory(
         &Agent::with_agents_md(
             &agent.system_prompt_for_route(&provider, &model),
@@ -1857,6 +1859,16 @@ async fn generate_prompts(
     .await;
     report_kept_jobs(&agent);
     result
+}
+
+/// `generate --time-limit`, when given.
+pub(crate) fn time_limit_flag(cli: &Cli) -> Option<std::time::Duration> {
+    match &cli.command {
+        Some(Commands::Generate { time_limit, .. }) => {
+            time_limit.map(std::time::Duration::from_secs)
+        }
+        _ => None,
+    }
 }
 
 /// Name the background jobs a one-shot run leaves running (stderr, so the
@@ -1959,6 +1971,7 @@ pub(crate) async fn run_generate_parallel(
     agent_name: &str,
     api_key: &str,
     max_turns: Option<usize>,
+    time_limit: Option<std::time::Duration>,
     jobs: usize,
     format: OutputFormat,
     project_dir: &std::path::Path,
@@ -1995,6 +2008,7 @@ pub(crate) async fn run_generate_parallel(
                 &agent_name,
                 &api_key,
                 max_turns,
+                time_limit,
                 format,
                 &project_dir,
                 structured,
@@ -2052,6 +2066,7 @@ pub(crate) async fn run_one_parallel_turn(
     agent_name: &str,
     api_key: &str,
     max_turns: Option<usize>,
+    time_limit: Option<std::time::Duration>,
     format: OutputFormat,
     project_dir: &std::path::Path,
     structured: bool,
@@ -2070,6 +2085,7 @@ pub(crate) async fn run_one_parallel_turn(
         .with_mcp(config)
         .await;
     agent.set_route(provider, model);
+    agent.set_time_limit(time_limit);
     agent.background_registry().keep_jobs_on_exit();
     apply_sticky_credential(&agent, provider, config, api_key);
     maybe_inject_test_llm(&mut agent, provider);

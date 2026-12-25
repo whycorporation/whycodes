@@ -174,6 +174,11 @@ pub enum Commands {
         #[arg(short = 't', long)]
         max_turns: Option<usize>,
 
+        /// End the run after this many seconds and tell the model how much time
+        /// is left, so it writes a usable result before the end (no default)
+        #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..))]
+        time_limit: Option<u64>,
+
         /// Parallel workers when multiple prompts are given
         #[arg(short = 'j', long, default_value = "1")]
         jobs: usize,

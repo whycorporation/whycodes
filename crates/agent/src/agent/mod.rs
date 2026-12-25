@@ -143,6 +143,8 @@ pub struct Agent {
     /// Detach a still-running foreground `bash` after idle (issue #140).
     bash_auto_background: bool,
     bash_auto_background_after: std::time::Duration,
+    /// Wall-clock cap for one turn ([`Self::set_time_limit`]).
+    time_limit: Option<std::time::Duration>,
     /// Named credential this session stuck to after the first successful call.
     sticky_credential: Arc<std::sync::Mutex<Option<String>>>,
     /// Per-provider named credential env mapping (secrets stay in env).
@@ -603,6 +605,7 @@ impl Agent {
             max_background_jobs: crate::background::DEFAULT_MAX_BACKGROUND_JOBS,
             bash_auto_background: true,
             bash_auto_background_after: std::time::Duration::from_secs(20),
+            time_limit: None,
             sticky_credential: Arc::new(std::sync::Mutex::new(None)),
             provider_credentials: std::collections::HashMap::new(),
             activated_tools: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
@@ -760,6 +763,12 @@ impl Agent {
 
     pub fn route(&self) -> (&str, &str) {
         (&self.route_provider, &self.route_model)
+    }
+
+    /// End each turn after `limit` and tell the model how much of it is left.
+    /// For unattended runs; `None` (the default) never stops a turn.
+    pub fn set_time_limit(&mut self, limit: Option<std::time::Duration>) {
+        self.time_limit = limit;
     }
 
     /// Replace loaded `prompts/*.md` extras (TUI hydrate after first paint).
