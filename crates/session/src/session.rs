@@ -272,6 +272,21 @@ fn cap_tool_text(text: String) -> String {
     cap_tool_text_to(text, TOOL_RESULT_MAX_CHARS)
 }
 
+/// Drop NUL bytes a tool captured from binary data.
+///
+/// `shell` and `read` can pull `\0` out of a disk image, an ELF file, or a
+/// hash dump. Providers reject the whole request when the text carries one:
+/// OpenAI-compatible gateways answer HTTP 400 `invalid_parameter`, which is
+/// a client error and therefore never retried, so a single stray byte ends
+/// the session and loses the turn's work. NUL means nothing to a model
+/// reading text, so dropping it costs no information.
+fn strip_nul(text: String) -> String {
+    if text.contains('\0') {
+        return text.replace('\0', "");
+    }
+    text
+}
+
 /// Leading chars a fresh tool result keeps when it is over the cap; the rest
 /// of [`TOOL_RESULT_MAX_CHARS`] goes to its tail.
 pub const TOOL_RESULT_HEAD_CHARS: usize = 8_192;
@@ -1130,6 +1145,10 @@ impl Session {
         store: &mut dyn FnMut(&str, &str) -> Option<String>,
     ) {
         for result in results {
+            let result = whycodes_core::types::ToolResult {
+                content: strip_nul(result.content),
+                ..result
+            };
             let content = if let Some((media, b64, preface)) =
                 split_whycodes_image_payload(&result.content)
             {
@@ -2758,6 +2777,41 @@ mod tests {
             .as_deref()
             .unwrap_or_default();
         assert_eq!(id, "call_1");
+    }
+
+    #[test]
+    fn add_tool_results_drops_nul_from_binary_output() {
+        // A `shell` call that cats a disk image or an ELF file brings NUL
+        // back. Sent as-is, OpenAI-compatible gateways answer HTTP 400
+        // `invalid_parameter`, a client error nothing retries, and the
+        // session dies mid-task.
+        let mut session = Session::new(test_project_path(), test_system_prompt());
+        session.add_user_message("inspect the image");
+        session.add_tool_results(vec![whycodes_core::types::ToolResult {
+            tool_call_id: "call-1".into(),
+            content: "MZ\u{0}\u{0}PE\u{0}header".into(),
+            is_error: false,
+        }]);
+
+        let text = session.messages[1].content.as_text().unwrap_or_default();
+        assert!(!text.contains('\0'), "NUL survived: {text:?}");
+        assert_eq!(text, "MZPEheader");
+    }
+
+    #[test]
+    fn add_tool_results_keeps_text_without_nul_untouched() {
+        let mut session = Session::new(test_project_path(), test_system_prompt());
+        session.add_user_message("run it");
+        session.add_tool_results(vec![whycodes_core::types::ToolResult {
+            tool_call_id: "call-1".into(),
+            content: "ok\nline two\t\u{1b}[0m".into(),
+            is_error: false,
+        }]);
+
+        assert_eq!(
+            session.messages[1].content.as_text(),
+            Some("ok\nline two\t\u{1b}[0m")
+        );
     }
 
     #[test]
