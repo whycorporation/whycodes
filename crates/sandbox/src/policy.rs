@@ -492,6 +492,19 @@ pub fn kill_pid_group(pid: u32) {
     let _ = pid;
 }
 
+/// Whether `pid`'s process group still has a member (Unix). Always false on
+/// other platforms.
+pub fn pid_group_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    let alive = unsafe { libc::kill(-(pid as i32), 0) == 0 };
+    #[cfg(not(unix))]
+    let alive = {
+        let _ = pid;
+        false
+    };
+    alive
+}
+
 fn kill_process_group(child: &mut Child) {
     kill_pid_group(child.id());
     ignore_io(child.kill(), "kill child after timeout");

@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use whycodes_core::SandboxSettings;
-use whycodes_sandbox::{PreparedCommand, SandboxError, SandboxRequest, kill_pid_group, prepare};
+use whycodes_sandbox::{
+    PreparedCommand, SandboxError, SandboxRequest, kill_pid_group, pid_group_alive, prepare,
+};
 
 /// Recover from a poisoned mutex instead of aborting (`panic = "abort"` in release).
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -30,12 +32,21 @@ pub const MAX_JOB_LOG_BYTES: u64 = 64 * 1024 * 1024;
 /// Finished jobs retained for `/bg` / `bg list` after exit.
 const RETAIN_FINISHED: usize = 16;
 
-/// After the shell exits, keep reading its pipes this long. A process it left
-/// running (`server &`) holds them open, and EOF would never come.
+/// After the shell exits, wait this long for its pipes to end. A process it
+/// left running (`server &`) holds them open, and EOF would never come.
 const PIPE_DRAIN_GRACE: Duration = Duration::from_secs(2);
 
-const PIPE_HELD_NOTE: &str =
-    "\n[stopped reading output: a process this command started still holds it open]\n";
+/// How often a job that writes straight to its log is read back.
+const LOG_POLL: Duration = Duration::from_millis(100);
+
+/// The same wait for such a job: time for a server's first lines.
+const LEFTOVER_GRACE: Duration = Duration::from_secs(1);
+
+fn leftover_note(id: &str) -> String {
+    format!(
+        "\n[a process this command started is still running; its later output: read proc://{id}]\n"
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobStatus {
@@ -183,6 +194,8 @@ struct RegistryInner {
     listener: Mutex<Option<BackgroundListener>>,
     /// Woken on every finish or kill (each goes through `emit`).
     changed: tokio::sync::Notify,
+    /// See [`BackgroundRegistry::keep_jobs_on_exit`].
+    keep_on_exit: AtomicBool,
 }
 
 impl std::fmt::Debug for BackgroundRegistry {
@@ -210,6 +223,7 @@ impl BackgroundRegistry {
                 max_jobs: AtomicU64::new(max_jobs.max(1) as u64),
                 listener: Mutex::new(None),
                 changed: tokio::sync::Notify::new(),
+                keep_on_exit: AtomicBool::new(false),
             }),
         }
     }
@@ -223,6 +237,31 @@ impl BackgroundRegistry {
 
     pub fn max_jobs(&self) -> usize {
         self.inner.max_jobs.load(Ordering::Relaxed) as usize
+    }
+
+    /// Jobs started from now on outlive this process. For one-shot runs: a
+    /// server the task asked for must still answer after the answer is
+    /// printed. Such a job writes to its log file instead of a pipe, because
+    /// a pipe breaks when its reader exits and the next write kills the job.
+    pub fn keep_jobs_on_exit(&self) {
+        self.inner.keep_on_exit.store(true, Ordering::Relaxed);
+    }
+
+    /// The running jobs a one-shot run leaves behind, for its last lines.
+    pub fn kept_jobs_notice(&self) -> Option<String> {
+        if !self.inner.keep_on_exit.load(Ordering::Relaxed) {
+            return None;
+        }
+        let jobs = lock(&self.inner.jobs);
+        let order = lock(&self.inner.order);
+        let mut lines = Vec::new();
+        for job in order.iter().filter_map(|id| jobs.get(id)) {
+            let g = lock(job);
+            if let (JobStatus::Running, Some(pid)) = (g.status, g.pid) {
+                lines.push(format!("Left running: {} (pid {pid}) {}", g.id, g.label));
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     pub fn set_listener(&self, listener: Option<BackgroundListener>) {
@@ -567,12 +606,17 @@ async fn run_background_job(
     id: String,
     label: String,
     program: String,
-    args: Vec<String>,
+    mut args: Vec<String>,
     cwd: PathBuf,
     env: Vec<(String, std::ffi::OsString)>,
     warning: Option<String>,
     kill_flag: Arc<AtomicBool>,
 ) {
+    let keep = reg.inner.keep_on_exit.load(Ordering::Relaxed);
+    if keep {
+        // Bubblewrap would end the job with this process.
+        args.retain(|a| a != "--die-with-parent");
+    }
     // The no-bubblewrap fallback warning is the same for every job; the model
     // needs it once per process, like foreground shell output.
     if let Some(ref w) = warning
@@ -588,7 +632,14 @@ async fn run_background_job(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(!keep);
+    let log_path = match keep.then(|| write_to_log(&job)).flatten() {
+        Some((path, out, err)) => {
+            cmd.stdout(out).stderr(err);
+            Some(path)
+        }
+        None => None,
+    };
     whycodes_core::secret_env::strip_secret_env_vars(|name| {
         cmd.env_remove(name);
     });
@@ -613,14 +664,20 @@ async fn run_background_job(
         }
     };
 
-    lock(&job).pid = child.id();
+    let pid = child.id();
+    lock(&job).pid = pid;
     #[cfg(windows)]
     {
         lock(&job).tree = child
             .raw_handle()
             .and_then(whycodes_sandbox::ProcessTree::adopt);
     }
-    let out_task = spawn_pipe_task(boxed_reader(child.stdout.take()), Arc::clone(&job));
+    let shell_ended = Arc::new(tokio::sync::Notify::new());
+    let to_log = log_path.is_some();
+    let out_task = match log_path {
+        Some(path) => tokio::spawn(follow_log(path, Arc::clone(&job), Arc::clone(&shell_ended))),
+        None => spawn_pipe_task(boxed_reader(child.stdout.take()), Arc::clone(&job)),
+    };
     let err_task = spawn_pipe_task(boxed_reader(child.stderr.take()), Arc::clone(&job));
 
     let status = loop {
@@ -644,11 +701,16 @@ async fn run_background_job(
         lock(&job).tree = None;
     }
 
+    let left_running = || to_log && pid.is_some_and(pid_group_alive);
+    if left_running() {
+        tokio::time::sleep(LEFTOVER_GRACE).await;
+    }
+    shell_ended.notify_one();
     let drain_until = tokio::time::Instant::now() + PIPE_DRAIN_GRACE;
     let out_held = join_pipe_task(out_task, drain_until, "background stdout task skipped").await;
     let err_held = join_pipe_task(err_task, drain_until, "background stderr task skipped").await;
-    if out_held || err_held {
-        append_output(&job, PIPE_HELD_NOTE);
+    if out_held || err_held || left_running() {
+        append_output(&job, &leftover_note(&id));
     }
 
     if kill_flag.load(Ordering::SeqCst) {
@@ -744,10 +806,16 @@ struct ScratchLog {
     file: std::fs::File,
     path: PathBuf,
     len: u64,
+    /// The job writes the file itself; `append` only counts.
+    written_by_job: bool,
 }
 
 impl ScratchLog {
     fn append(&mut self, chunk: &str) {
+        if self.written_by_job {
+            self.len += chunk.len() as u64;
+            return;
+        }
         if self.len >= MAX_JOB_LOG_BYTES {
             return;
         }
@@ -774,7 +842,13 @@ fn claim_job_log(next_id: &AtomicU64, working_dir: &Path) -> (String, Option<Scr
         match opened {
             Ok(file) => {
                 let path = dir.join(format!("{id}.log"));
-                return (id, Some(ScratchLog { file, path, len: 0 }));
+                let log = ScratchLog {
+                    file,
+                    path,
+                    len: 0,
+                    written_by_job: false,
+                };
+                return (id, Some(log));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => continue,
             Err(e) => {
@@ -782,6 +856,67 @@ fn claim_job_log(next_id: &AtomicU64, working_dir: &Path) -> (String, Option<Scr
                 return (id, None);
             }
         }
+    }
+}
+
+/// Hand the job's log to the job: its path and two append handles for stdout
+/// and stderr. `None` without a log; the caller then uses pipes.
+fn write_to_log(job: &Arc<Mutex<JobInner>>) -> Option<(PathBuf, std::fs::File, std::fs::File)> {
+    let mut g = lock(job);
+    let log = g.log.as_mut()?;
+    let open = || {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log.path)
+            .inspect_err(|e| tracing::debug!(error = %e, "job log not handed over"))
+    };
+    let (Ok(out), Ok(err)) = (open(), open()) else {
+        return None;
+    };
+    log.written_by_job = true;
+    Some((log.path.clone(), out, err))
+}
+
+/// Read back what a job writes to its log, until `ended` fires and the rest
+/// has been read. A log past [`MAX_JOB_LOG_BYTES`] is emptied and starts over,
+/// so a command that never stops printing cannot fill the disk.
+async fn follow_log(path: PathBuf, job: Arc<Mutex<JobInner>>, ended: Arc<tokio::sync::Notify>) {
+    use std::io::{Read, Seek};
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path);
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(e) => {
+            tracing::debug!(error = %e, "job log not read back");
+            return;
+        }
+    };
+    let mut buf = vec![0u8; MAX_JOB_OUTPUT_BYTES];
+    let mut pending = Vec::new();
+    let mut at = 0u64;
+    let mut last_pass = false;
+    loop {
+        while let Ok(n @ 1..) = file.read(&mut buf) {
+            push_chunk(&job, &mut pending, &buf[..n]);
+            at += n as u64;
+            if at >= MAX_JOB_LOG_BYTES {
+                // Not emptied: `at` stays, so the next chunk tries again.
+                let emptied = file.set_len(0).and_then(|()| file.rewind());
+                at = emptied.map_or(at, |()| 0);
+            }
+            tokio::task::yield_now().await;
+        }
+        if last_pass {
+            break;
+        }
+        last_pass = tokio::time::timeout(LOG_POLL, ended.notified())
+            .await
+            .is_ok();
+    }
+    if !pending.is_empty() {
+        append_output(&job, &String::from_utf8_lossy(&pending));
     }
 }
 
@@ -825,8 +960,9 @@ fn spawn_pipe_task(
     })
 }
 
-/// Join a pipe reader by `deadline`; past it, abort the reader and return
-/// true (something still holds the pipe open).
+/// Join a pipe reader by `deadline`; past it, return true (something still
+/// holds the pipe open) and leave the reader running. Closing the pipe would
+/// kill a server at its next write.
 async fn join_pipe_task(
     mut task: tokio::task::JoinHandle<()>,
     deadline: tokio::time::Instant,
@@ -840,10 +976,7 @@ async fn join_pipe_task(
             }
             false
         }
-        Err(_elapsed) => {
-            task.abort();
-            true
-        }
+        Err(_elapsed) => true,
     }
 }
 
@@ -857,10 +990,7 @@ async fn pipe_to_job(mut reader: JobReader, job: &Arc<Mutex<JobInner>>) {
         match reader.read(&mut buf).await {
             Ok(0) => break,
             Ok(n) => {
-                pending.extend_from_slice(&buf[..n]);
-                let complete = complete_utf8_len(&pending);
-                append_output(job, &String::from_utf8_lossy(&pending[..complete]));
-                pending.drain(..complete);
+                push_chunk(job, &mut pending, &buf[..n]);
             }
             Err(_read) => break,
         }
@@ -868,6 +998,14 @@ async fn pipe_to_job(mut reader: JobReader, job: &Arc<Mutex<JobInner>>) {
     if !pending.is_empty() {
         append_output(job, &String::from_utf8_lossy(&pending));
     }
+}
+
+/// Append `bytes` as text; a char cut at their end waits in `pending`.
+fn push_chunk(job: &Arc<Mutex<JobInner>>, pending: &mut Vec<u8>, bytes: &[u8]) {
+    pending.extend_from_slice(bytes);
+    let complete = complete_utf8_len(pending);
+    append_output(job, &String::from_utf8_lossy(&pending[..complete]));
+    pending.drain(..complete);
 }
 
 /// Length of `bytes` minus an incomplete UTF-8 sequence at its end. Invalid

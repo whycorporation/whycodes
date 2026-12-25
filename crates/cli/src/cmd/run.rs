@@ -1811,6 +1811,7 @@ async fn generate_prompts(
         .with_mcp(&config)
         .await;
     agent.set_route(&provider, &model);
+    agent.background_registry().keep_jobs_on_exit();
     apply_sticky_credential(&agent, &provider, &config, &api_key);
     maybe_inject_test_llm(&mut agent, &provider);
     let system_prompt = with_project_memory(
@@ -1842,7 +1843,7 @@ async fn generate_prompts(
 
     session.add_user_message(&expanded);
 
-    run_headless_turn(
+    let result = run_headless_turn(
         &agent,
         &mut session,
         &provider,
@@ -1853,7 +1854,17 @@ async fn generate_prompts(
         format,
         atif,
     )
-    .await
+    .await;
+    report_kept_jobs(&agent);
+    result
+}
+
+/// Name the background jobs a one-shot run leaves running (stderr, so the
+/// structured formats keep stdout to themselves).
+fn report_kept_jobs(agent: &Agent) {
+    if let Some(notice) = agent.background_registry().kept_jobs_notice() {
+        eprintln!("{notice}");
+    }
 }
 
 /// The first of `--continue` / `--resume` / `--fork` set on the command line.
@@ -2057,6 +2068,7 @@ pub(crate) async fn run_one_parallel_turn(
         .with_mcp(config)
         .await;
     agent.set_route(provider, model);
+    agent.background_registry().keep_jobs_on_exit();
     apply_sticky_credential(&agent, provider, config, api_key);
     maybe_inject_test_llm(&mut agent, provider);
     let system_prompt = with_project_memory(
@@ -2122,6 +2134,7 @@ pub(crate) async fn run_one_parallel_turn(
         )
         .await;
     finish_event_drain(drain_done, drain).await;
+    report_kept_jobs(&agent);
 
     let meta = ResultMeta {
         session_id: session.id.clone(),

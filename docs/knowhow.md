@@ -3540,3 +3540,17 @@ Follow-up 2026-09-13: `RUNNER_TEMP` + `rm -rf` also threw away instrumented rlib
 **Fix:** `print_session_summary(summary, on_console)` opens the console only when the run drew on it (`!headless`). A scripted run prints to stdout, which the harness captures.
 
 **Prevention:** Test code paths must not open `/dev/tty` / `CONOUT$` for writing. To see where a silent test binary sleeps: start it under `gdb -batch -ex run -ex "thread apply all bt 30"` and send it SIGINT (attaching later is refused when `ptrace_scope` is 1); `/proc/<pid>/task/*/wchan` tells a socket wait from a lock wait without a debugger.
+
+## A server the agent started was gone when the run ended
+
+**Date:** 2026-12-25 · **Area:** `crates/agent` `background.rs`, `crates/cli` `cmd/run.rs`
+
+**Symptom:** `whycodes generate` started a server with `background: true` (or in the foreground, detached after 20 s), reported success, and the server was dead once the process exited. `server &` without a redirect died earlier, about two seconds after its `bash` call returned.
+
+**JSONL / crash:** none.
+
+**Root cause:** Two separate kills. Jobs were spawned with `kill_on_drop(true)`, so tearing down the runtime killed the shell. And job output went through a pipe: 2 s after the shell exited, the reader was aborted, the pipe closed, and the server's next write raised SIGPIPE. Dropping `kill_on_drop` alone would not have helped, since the pipe also breaks when WhyCodes exits.
+
+**Fix:** The reader of a pipe that is still held open keeps running. One-shot runs call `BackgroundRegistry::keep_jobs_on_exit`: their jobs write straight to `.whycodes/scratch/<id>.log`, which is read back while they run, are not killed on drop, and are named on stderr at exit. Interactive sessions still stop their jobs.
+
+**Prevention:** A process meant to outlive its parent must not hold a pipe to it. Test with a program that keeps printing: a silent one survives a closed pipe. Tests: `kept_jobs_outlive_the_runtime`, `a_server_left_behind_keeps_its_output_open`.
