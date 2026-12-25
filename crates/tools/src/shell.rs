@@ -99,7 +99,8 @@ impl Tool for ShellTool {
 /// Result text for a command stopped at its timeout, with what it printed.
 pub fn timed_out_text(secs: u64, output: &str) -> String {
     let mut text = format!(
-        "Command timed out after {secs} seconds and was stopped. \
+        "Command timed out after {secs} seconds and was stopped, \
+         along with anything it had started with `&`. \
          Raise `timeout` for a longer run, or use `background: true`."
     );
     if !output.trim().is_empty() {

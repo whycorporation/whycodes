@@ -1739,8 +1739,8 @@ found". MSYS drive paths (`/c/Users/...`) are rewritten to `C:/Users/...`
 for `cd` and the bundled file utilities only (when the drive exists), not
 for arguments to external programs. After a subshell that changes
 directory (`(cd sub && ./x)`), a relative program path resolves from the
-subshell's directory until the next `cd`. A timeout ends the shell, but on
-Windows (as with Git Bash) programs it started are not killed with it.
+subshell's directory until the next `cd`. A timeout ends the shell
+and the programs it started, including those started with `&`.
 Nothing else in WhyCodes needs Git for Windows: installing, the TUI, every
 other tool and the sandbox fallback work without it. Linux and macOS
 builds do not contain the embedded shell and always run `bash -c`.

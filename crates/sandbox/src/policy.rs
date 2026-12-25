@@ -483,13 +483,37 @@ fn configure_new_process_group(cmd: &mut Command) {
 
 /// Kill `pid` and every process in its group (Unix). No-op on other platforms
 /// besides what the caller does with `Child::kill`.
+///
+/// Under bubblewrap the command is in a group of its own (`--new-session`), so
+/// that group is killed too.
 pub fn kill_pid_group(pid: u32) {
+    #[cfg(target_os = "linux")]
+    for command in bwrap_children(pid) {
+        unsafe {
+            libc::kill(-command, libc::SIGKILL);
+        }
+    }
     #[cfg(unix)]
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }
     #[cfg(not(unix))]
     let _ = pid;
+}
+
+/// The processes `pid` started, if `pid` is bubblewrap. Any other program's
+/// children share its group unless they left it on purpose (`setsid server`).
+#[cfg(target_os = "linux")]
+fn bwrap_children(pid: u32) -> Vec<i32> {
+    let read = |file: &str| std::fs::read_to_string(format!("/proc/{pid}/{file}"));
+    if read("comm").unwrap_or_default().trim_end() != "bwrap" {
+        return Vec::new();
+    }
+    let children = read(&format!("task/{pid}/children")).unwrap_or_default();
+    children
+        .split_whitespace()
+        .flat_map(str::parse::<i32>)
+        .collect()
 }
 
 /// Whether `pid`'s process group still has a member (Unix). Always false on

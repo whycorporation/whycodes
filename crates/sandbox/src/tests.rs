@@ -854,6 +854,64 @@ fn run_timeout_kills_the_shells_children_on_windows() {
     assert_eq!(len(), before, "the shell's child survived the timeout");
 }
 
+/// Run `command` until a 2 s timeout; whether the `hb` file it appends to in
+/// the background still grows afterwards.
+#[cfg(target_os = "linux")]
+fn heartbeat_survives_timeout(dir: &std::path::Path, prepared: &PreparedCommand) -> bool {
+    let err = crate::policy::spawn_capture_timeout(prepared, Some(Duration::from_secs(2)));
+    assert!(matches!(err, Err(SandboxError::TimedOut(..))), "{err:?}");
+    let len = || std::fs::metadata(dir.join("hb")).map_or(0, |m| m.len());
+    let before = len();
+    assert!(before > 0, "heartbeat never ran");
+    std::thread::sleep(Duration::from_secs(1));
+    len() != before
+}
+
+// The loop ends by itself, so a failing test leaves nothing behind.
+#[cfg(target_os = "linux")]
+const HEARTBEAT: &str = "(for i in $(seq 40); do echo x >> hb; sleep 0.2; done) & sleep 30";
+
+/// A stand-in named `bwrap` that starts the command in a new session, as
+/// `--new-session` does: CI has no bubblewrap.
+#[cfg(target_os = "linux")]
+#[test]
+fn run_timeout_kills_the_session_bwrap_started() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bwrap = dir.path().join("bwrap");
+    std::os::unix::fs::symlink("/bin/bash", &bwrap).expect("symlink");
+    let mut prepared = PreparedCommand {
+        program: bwrap.to_string_lossy().into_owned(),
+        args: vec![
+            "-c".into(),
+            "setsid bash -c \"$0\" & wait".into(),
+            HEARTBEAT.into(),
+        ],
+        working_dir: dir.path().to_path_buf(),
+        backend: Backend::Bubblewrap,
+        warning: None,
+        env: Vec::new(),
+    };
+    assert!(!heartbeat_survives_timeout(dir.path(), &prepared));
+
+    // Without bubblewrap, `setsid` is how a command keeps a process running.
+    prepared.program = "/bin/bash".into();
+    assert!(heartbeat_survives_timeout(dir.path(), &prepared));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_timeout_kills_background_processes_under_real_bwrap() {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("tempdir");
+    let Ok(prepared) = crate::bwrap::prepare_bwrap(HEARTBEAT, dir.path(), true) else {
+        return;
+    };
+    let probe = crate::bwrap::prepare_bwrap("true", dir.path(), true).expect("prepare");
+    if !crate::policy::spawn_capture(&probe).is_ok_and(|out| out.status.success()) {
+        return;
+    }
+    assert!(!heartbeat_survives_timeout(dir.path(), &prepared));
+}
+
 #[test]
 fn shared_buf_collects_writes() {
     use std::io::Write;
