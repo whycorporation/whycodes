@@ -460,6 +460,7 @@ fn auto_update_only_interactive_text_sessions() {
             format: OutputFormat::Text,
             approve_tools: false,
             atif_trajectory: None,
+            time_limit: None,
         })),
         true,
         false,
@@ -551,7 +552,9 @@ fn cli_parser_maps_global_flags_and_nested_commands() {
             format,
             approve_tools,
             atif_trajectory,
+            time_limit,
         }) => {
+            assert_eq!(time_limit, None);
             assert_eq!(prompt, ["fix it"]);
             assert_eq!(max_turns, Some(7));
             assert_eq!(jobs, 2);
@@ -1105,6 +1108,7 @@ fn runtime_choice_covers_remaining_commands() {
         format: OutputFormat::Text,
         approve_tools: false,
         atif_trajectory: None,
+        time_limit: None,
     }))));
     assert!(command_needs_full_worker_pool(&cli(Some(
         Commands::Generate {
@@ -1114,6 +1118,7 @@ fn runtime_choice_covers_remaining_commands() {
             format: OutputFormat::Text,
             approve_tools: false,
             atif_trajectory: None,
+            time_limit: None,
         }
     ))));
     assert!(command_needs_multi_thread(&cli(Some(Commands::Acp))));
@@ -1776,6 +1781,7 @@ async fn run_one_parallel_turn_unknown_provider_fails() {
         "build",
         "k",
         Some(1),
+        None,
         OutputFormat::Text,
         dir.path(),
         false,
@@ -2922,6 +2928,7 @@ async fn dispatch_generate_empty_prompt() {
             format: OutputFormat::Text,
             approve_tools: false,
             atif_trajectory: None,
+            time_limit: None,
         },
         &c,
     )
@@ -4889,6 +4896,7 @@ fn runtime_full_pool_for_generate_and_serve() {
             format: OutputFormat::Text,
             approve_tools: false,
             atif_trajectory: None,
+            time_limit: None,
         }
     ))));
     #[cfg(feature = "server")]
@@ -4905,6 +4913,7 @@ fn runtime_full_pool_for_generate_and_serve() {
         format: OutputFormat::Text,
         approve_tools: false,
         atif_trajectory: None,
+        time_limit: None,
     })))
     .unwrap();
     drop(rt);

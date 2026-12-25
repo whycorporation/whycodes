@@ -419,6 +419,7 @@ written back to the parent session.
 | Knob | Where | Effect |
 |---|---|---|
 | `max_turns` | CLI `run` / `generate` `-t` / `--max-turns`; `TurnOpts.max_turns` | Step cap; `None` in the TUI |
+| `time_limit` | CLI `generate --time-limit`; `Agent::set_time_limit` | Ends the turn after that long, dropping a running step; `time_limit::TimeNotes` tells the model what is left |
 | `[session] compaction_threshold` | config | Auto-compact above this estimate; `0` disables; 3/4 of it triggers `shake_old_tool_results` |
 | `[session] compaction_llm` | config | `off`/`false`/`0`/`none`/`local` → local stub instead of LLM summary |
 | `[session] tool_profile` | config | Tool schema set per step (`core` default); `tool_search` adds extras |

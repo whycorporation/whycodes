@@ -30,6 +30,15 @@ fn clap_parses_run_and_generate() {
             ..
         })
     ));
+    let limited = Cli::try_parse_from(["whycodes", "generate", "x", "--time-limit", "90"]).unwrap();
+    assert_eq!(
+        crate::cmd::time_limit_flag(&limited),
+        Some(std::time::Duration::from_secs(90))
+    );
+    assert_eq!(crate::cmd::time_limit_flag(&approve), None);
+    let none = Cli::try_parse_from(["whycodes"]).unwrap();
+    assert_eq!(crate::cmd::time_limit_flag(&none), None);
+    assert!(Cli::try_parse_from(["whycodes", "generate", "x", "--time-limit", "0"]).is_err());
     let slop = Cli::try_parse_from(["whycodes", "slop", "--json", "--base", "main"]).unwrap();
     assert!(matches!(
         slop.command,

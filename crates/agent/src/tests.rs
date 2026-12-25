@@ -1227,6 +1227,56 @@ async fn repeating_identical_tool_trips_doom_loop() {
 }
 
 #[tokio::test]
+async fn time_limit_is_told_to_the_model_and_ends_a_running_step() {
+    let mut registry = whycodes_llm::ProviderRegistry::new();
+    let wait = if cfg!(windows) {
+        "ping -n 20 127.0.0.1 >NUL"
+    } else {
+        "sleep 19"
+    };
+    registry.register(Box::new(whycodes_llm::ScriptedProvider::repeating(
+        "script",
+        [whycodes_llm::ScriptedStep::ToolCall {
+            id: "c1".into(),
+            name: "bash".into(),
+            input: serde_json::json!({"command": wait}),
+        }],
+    )));
+    let mut agent = Agent::new(make_test_agent_info("build")).with_provider_registry(registry);
+    agent.set_time_limit(Some(std::time::Duration::from_secs(2)));
+    // The command needs a working directory that exists.
+    let dir = tempfile::tempdir().unwrap();
+    let mut session =
+        whycodes_session::session::Session::new(dir.path().to_path_buf(), "test".into());
+    session.add_user_message("please run the slow check");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let started = std::time::Instant::now();
+    let reply = agent
+        .run_turn_with_events(
+            &mut session,
+            crate::events::TurnOpts {
+                events: Some(tx),
+                ..crate::events::TurnOpts::new("script", "m", "k")
+            },
+        )
+        .await
+        .expect("a time limit is not an error");
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    assert!(reply.contains("Stopped at the time limit (2 s)"), "{reply}");
+    let told = session.messages.iter().any(|m| {
+        m.content
+            .as_text()
+            .is_some_and(|t| t.starts_with("[time limit] This run ends in 2 s"))
+    });
+    assert!(told, "{:?}", session.messages);
+    let mut said = false;
+    while let Ok(ev) = rx.try_recv() {
+        said |= matches!(ev, crate::events::TurnEvent::Status(s) if s.contains("time limit"));
+    }
+    assert!(said);
+}
+
+#[tokio::test]
 async fn stream_rule_interrupts_matching_draft() {
     let mut cfg = whycodes_config::Config::default();
     cfg.session
