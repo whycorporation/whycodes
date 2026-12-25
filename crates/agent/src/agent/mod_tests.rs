@@ -4332,7 +4332,10 @@ async fn a_foreground_timeout_before_the_detach_point_stops_the_command() {
     let t0 = std::time::Instant::now();
     let r = a
         .execute_shell_with_auto_background(
-            &tc("bash", json!({"command": long_shell(), "timeout": 1})),
+            &tc(
+                "bash",
+                json!({"command": format!("echo partial && {}", long_shell()), "timeout": 2}),
+            ),
             &ctx,
             None,
         )
@@ -4343,7 +4346,11 @@ async fn a_foreground_timeout_before_the_detach_point_stops_the_command() {
         t0.elapsed()
     );
     assert!(r.is_error);
-    assert_eq!(r.content, "Command timed out after 1 seconds");
+    assert!(
+        r.content.starts_with("Command timed out after 2 seconds"),
+        "{r:?}"
+    );
+    assert!(r.content.contains("partial"), "{r:?}");
     assert_eq!(a.background.running_count(), 0, "killed, not detached");
     assert!(a.background.take_completions().is_empty());
 
