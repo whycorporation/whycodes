@@ -692,7 +692,7 @@ fn sandbox_error_display() {
     assert!(bad.to_string().contains("invalid"));
     let io = SandboxError::from(std::io::Error::other("e"));
     assert!(io.to_string().contains("I/O"));
-    let t = SandboxError::TimedOut(3);
+    let t = SandboxError::TimedOut(3, String::new());
     assert!(t.to_string().contains("timed out"));
 }
 
@@ -712,7 +712,7 @@ fn spawn_capture_missing_program_is_io_error() {
 #[test]
 fn run_timeout_kills_sleep() {
     let req = SandboxRequest {
-        command: "sleep 30".into(),
+        command: "echo partial; echo oops >&2; sleep 30".into(),
         working_dir: PathBuf::from("/tmp"),
         settings: SandboxSettings {
             mode: SandboxMode::Off,
@@ -721,11 +721,11 @@ fn run_timeout_kills_sleep() {
         },
     };
     let started = std::time::Instant::now();
-    let err = crate::policy::run_timeout(&req, Some(std::time::Duration::from_secs(1)));
-    assert!(
-        matches!(err, Err(SandboxError::TimedOut(_))),
-        "expected timeout, got {err:?}"
-    );
+    let err = crate::policy::run_timeout(&req, Some(std::time::Duration::from_secs(2)));
+    let Err(SandboxError::TimedOut(2, output)) = err else {
+        panic!("expected timeout, got {err:?}");
+    };
+    assert_eq!(output, "partial\n\n[stderr]\noops\n");
     assert!(
         started.elapsed() < std::time::Duration::from_secs(8),
         "timeout should not wait for sleep 30"
@@ -845,7 +845,7 @@ fn run_timeout_kills_the_shells_children_on_windows() {
         settings: SandboxSettings::off(),
     };
     let err = crate::policy::run_timeout(&req, Some(Duration::from_secs(2)));
-    assert!(matches!(err, Err(SandboxError::TimedOut(_))), "{err:?}");
+    assert!(matches!(err, Err(SandboxError::TimedOut(..))), "{err:?}");
     let hb = dir.path().join("hb");
     let len = || std::fs::metadata(&hb).map(|m| m.len()).unwrap_or(0);
     let before = len();

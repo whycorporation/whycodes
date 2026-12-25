@@ -202,6 +202,31 @@ fn repeated_start_merges_fragments_cumulative_args_and_objects() {
 }
 
 #[test]
+fn shell_and_edit_argument_aliases_get_their_real_names() {
+    let finish = |name: &str, args: Value| {
+        let mut a = ToolCallAssembler::new();
+        a.on_tool_use("c".into(), name.into(), args);
+        a.finish().remove(0).arguments
+    };
+    assert_eq!(
+        finish("bash", json!({"cmd": "ls", "timeoutSeconds": 5})),
+        json!({"command": "ls", "timeout": 5})
+    );
+    assert_eq!(
+        finish(
+            "edit",
+            json!({"file_path": "a", "old_str": "x", "newString": "y"})
+        ),
+        json!({"path": "a", "old_string": "x", "new_string": "y"})
+    );
+    // The real name wins, and other tools' arguments are not touched.
+    let both = json!({"command": "ls", "cmd": "rm"});
+    assert_eq!(finish("bash", both.clone()), both);
+    let mcp = json!({"cmd": "ls", "old_str": "x"});
+    assert_eq!(finish("srv_run", mcp.clone()), mcp);
+}
+
+#[test]
 fn file_path_becomes_path_for_built_in_file_tools_only() {
     let mut a = ToolCallAssembler::new();
     a.on_tool_use("r".into(), "read".into(), json!({"file_path": "main.rs"}));

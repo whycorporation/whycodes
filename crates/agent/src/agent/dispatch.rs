@@ -155,9 +155,13 @@ impl Agent {
             && status == crate::background::JobStatus::Running
         {
             // The guard kills it on return; the result says why.
+            let output = self.background.output(&id).map(|job| job.display());
             return ToolResult {
                 tool_call_id: call.id.clone(),
-                content: format!("Command timed out after {} seconds", t.as_secs()),
+                content: whycodes_tools::shell::timed_out_text(
+                    t.as_secs(),
+                    &output.unwrap_or_default(),
+                ),
                 is_error: true,
             };
         }

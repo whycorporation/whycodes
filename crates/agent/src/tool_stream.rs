@@ -143,7 +143,7 @@ impl ToolCallAssembler {
             if tc.id.is_empty() {
                 tc.id = whycodes_core::fallback_tool_call_id(i);
             }
-            canonical_path_argument(tc);
+            canonical_arguments(tc);
         }
         calls
     }
@@ -191,20 +191,41 @@ const PATH_TOOLS: &[&str] = &[
     "code_mode",
     "external_directory",
 ];
-/// Names models trained on other tool sets send for `path`.
-const PATH_ALIASES: &[&str] = &["file_path", "filepath", "file"];
+/// Argument names models trained on other tool sets send: the tools that take
+/// the argument, its real name, and the names accepted for it. Only names with
+/// the same meaning and unit belong here (`timeout_ms` does not).
+const ARGUMENT_ALIASES: &[(&[&str], &str, &[&str])] = &[
+    (PATH_TOOLS, "path", &["file_path", "filepath", "file"]),
+    (&["bash", "shell"], "command", &["cmd"]),
+    (
+        &["bash", "shell"],
+        "timeout",
+        &["timeoutSeconds", "timeout_seconds", "timeout_secs"],
+    ),
+    (
+        &["edit"],
+        "old_string",
+        &["old_str", "oldString", "old_text"],
+    ),
+    (
+        &["edit"],
+        "new_string",
+        &["new_str", "newString", "new_text"],
+    ),
+];
 
-/// Rename a `file_path`-style argument to `path` for the built-in file tools,
-/// before any gate reads it. MCP and plugin tools keep their own names.
-fn canonical_path_argument(tc: &mut ToolCall) {
-    if !PATH_TOOLS.contains(&tc.name.as_str()) {
-        return;
-    }
-    if let Value::Object(args) = &mut tc.arguments
-        && !args.contains_key("path")
-        && let Some(value) = PATH_ALIASES.iter().find_map(|k| args.remove(*k))
-    {
-        args.insert("path".into(), value);
+/// Rename aliased arguments of the built-in tools, before any gate reads
+/// them. The real name wins when both are sent. MCP and plugin tools keep
+/// their own names.
+fn canonical_arguments(tc: &mut ToolCall) {
+    for (tools, name, aliases) in ARGUMENT_ALIASES {
+        if tools.contains(&tc.name.as_str())
+            && let Value::Object(args) = &mut tc.arguments
+            && !args.contains_key(*name)
+            && let Some(value) = aliases.iter().find_map(|k| args.remove(*k))
+        {
+            args.insert((*name).into(), value);
+        }
     }
 }
 
