@@ -207,7 +207,8 @@ where
                     op,
                     attempt,
                     next_attempt: attempt + 1,
-                    max_tries: policy.max_retries + 1,
+                    budget_ms: budget.as_millis(),
+                    elapsed_ms: started.elapsed().as_millis(),
                     kind: classified.kind.as_str(),
                     status: classified.status,
                     delay_ms: delay.as_millis(),
@@ -243,7 +244,8 @@ fn log_retry_again(fields: RetryAgainFields<'_>) {
         op = fields.op,
         attempt = fields.attempt,
         next_attempt = fields.next_attempt,
-        max_tries = fields.max_tries,
+        budget_ms = fields.budget_ms,
+        elapsed_ms = fields.elapsed_ms,
         kind = fields.kind,
         status = fields.status,
         delay_ms = fields.delay_ms,
@@ -256,7 +258,12 @@ struct RetryAgainFields<'a> {
     op: &'a str,
     attempt: usize,
     next_attempt: usize,
-    max_tries: usize,
+    /// Wall-clock budget this retry is being allowed against: the ordinary
+    /// `max_elapsed`, or `rate_limit_wait` when a 429 is being waited out.
+    /// Logging the retry *count* cap here read as a violated limit once a
+    /// rate-limit wait pushed `attempt` past it.
+    budget_ms: u128,
+    elapsed_ms: u128,
     kind: &'a str,
     status: Option<u16>,
     delay_ms: u128,
@@ -271,7 +278,8 @@ pub(crate) fn log_retry_helpers_for_tests() {
         op: "warn",
         attempt: 1,
         next_attempt: 2,
-        max_tries: 4,
+        budget_ms: 60_000,
+        elapsed_ms: 5,
         kind: "http",
         status: Some(503),
         delay_ms: 5,
