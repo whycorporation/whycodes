@@ -37,9 +37,14 @@ fn shell_module_loads() {
     assert!(from_join.is_error);
     assert!(from_join.content.contains("Task join error"));
 
-    let timed = shell_from_join(Ok(Err(whycodes_sandbox::SandboxError::TimedOut(3))));
+    let timed = shell_from_join(Ok(Err(whycodes_sandbox::SandboxError::TimedOut(
+        3,
+        "half done".into(),
+    ))));
     assert!(timed.is_error);
     assert!(timed.content.contains("timed out after 3"));
+    assert!(timed.content.ends_with("stopped:\nhalf done"), "{timed:?}");
+    assert!(!timed_out_text(3, "\n").contains("Output before"));
 
     let sandbox = shell_from_join(Ok(Err(whycodes_sandbox::SandboxError::Unavailable(
         "no bwrap".into(),
@@ -81,7 +86,13 @@ async fn execute_echo_and_failing_command() {
     assert!(ok.content.contains("hello-cov"), "{ok:?}");
 
     let empty = tool.execute(json!({"command": ""}), &ctx).await;
-    assert!(empty.is_error || empty.content.contains("empty") || !empty.content.is_empty());
+    assert!(empty.is_error, "{empty:?}");
+    assert!(
+        empty
+            .content
+            .contains("Missing required parameter `command`"),
+        "{empty:?}"
+    );
 
     let fail = tool
         .execute(json!({"command": "exit 42", "timeout": 10}), &ctx)

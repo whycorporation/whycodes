@@ -698,3 +698,28 @@ async fn execute_refuses_a_notebook_edit_that_damages_markers() {
     assert!(result.content.contains("`cell:7`"), "{}", result.content);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), NOTEBOOK);
 }
+
+#[tokio::test]
+async fn a_call_without_a_needed_argument_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    let ctx = ToolContext::new(dir.path().to_string_lossy().into_owned());
+    for (args, missing) in [
+        (json!({"old_string": "one", "new_string": "x"}), "`path`"),
+        (json!({"path": "a.txt", "new_string": "x"}), "`old_string`"),
+        (
+            json!({"path": "a.txt", "old_string": "one", "replacement": "x"}),
+            "`new_string`",
+        ),
+    ] {
+        let r = EditTool::new().execute(args, &ctx).await;
+        assert!(r.is_error, "{r:?}");
+        assert!(
+            r.content
+                .starts_with(&format!("Missing required parameter {missing}")),
+            "{r:?}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\ntwo\n");
+}

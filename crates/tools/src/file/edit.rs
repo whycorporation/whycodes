@@ -86,6 +86,13 @@ impl Tool for EditTool {
                     is_error: true,
                 };
             }
+            if let Some(msg) = missing_argument(&args) {
+                return ToolResult {
+                    tool_call_id: String::new(),
+                    content: msg,
+                    is_error: true,
+                };
+            }
             let path_str = args["path"].as_str().unwrap_or("").to_string();
             let old_string = args["old_string"].as_str().unwrap_or("").to_string();
             let new_string = args["new_string"].as_str().unwrap_or("").to_string();
@@ -127,6 +134,25 @@ impl Tool for EditTool {
             .await
         })
     }
+}
+
+/// The error for a call that lacks an argument it needs. A misspelled
+/// `new_string` used to count as empty, which deleted the matched text.
+fn missing_argument(args: &serde_json::Value) -> Option<String> {
+    let has = |key: &str| args[key].as_str().is_some_and(|v| !v.is_empty());
+    let missing = if !has("path") {
+        "`path`"
+    } else if !["old_string", "from", "insert_after"].into_iter().any(has) {
+        "`old_string` (or `from` / `insert_after`)"
+    } else if !args["new_string"].is_string() {
+        "`new_string` (send \"\" to delete the text)"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "Missing required parameter {missing}; nothing was changed. Parameters: \
+         path, old_string, new_string, from, to, insert_after, replace_all."
+    ))
 }
 
 impl EditTool {

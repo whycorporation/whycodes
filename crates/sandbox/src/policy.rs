@@ -53,19 +53,7 @@ impl SandboxOutcome {
     }
 
     pub fn display_content(&self) -> (String, bool) {
-        let stdout = crate::clean::clean_terminal_output(&self.stdout_lossy());
-        let stderr = crate::clean::clean_terminal_output(&self.stderr_lossy());
-        let mut result = String::new();
-        if !stdout.is_empty() {
-            result.push_str(&stdout);
-        }
-        if !stderr.is_empty() {
-            if !result.is_empty() {
-                result.push('\n');
-            }
-            result.push_str("[stderr]\n");
-            result.push_str(&stderr);
-        }
+        let mut result = shown_output(&self.stdout, &self.stderr);
         if result.is_empty() {
             result = format!(
                 "Command executed successfully (exit code: {})",
@@ -79,6 +67,20 @@ impl SandboxOutcome {
         }
         (result, self.status.success())
     }
+}
+
+/// Both streams as the model reads them, cleaned of terminal noise.
+fn shown_output(stdout: &[u8], stderr: &[u8]) -> String {
+    let mut result = crate::clean::clean_terminal_output(&String::from_utf8_lossy(stdout));
+    let stderr = crate::clean::clean_terminal_output(&String::from_utf8_lossy(stderr));
+    if !stderr.is_empty() {
+        if !result.is_empty() {
+            result.push('\n');
+        }
+        result.push_str("[stderr]\n");
+        result.push_str(&stderr);
+    }
+    result
 }
 
 /// True the first time this process sees `warning`.
@@ -116,8 +118,9 @@ pub enum SandboxError {
     Io(#[from] std::io::Error),
     #[error("working directory is invalid: {0}")]
     BadWorkingDir(String),
+    /// Seconds allowed, and what the command had printed by then.
     #[error("command timed out after {0} seconds")]
-    TimedOut(u64),
+    TimedOut(u64, String),
 }
 
 pub fn prepare(request: &SandboxRequest) -> Result<PreparedCommand, SandboxError> {
@@ -257,21 +260,25 @@ pub(crate) fn spawn_capture_timeout(
     };
     match wait_child_timeout(&mut child, limit)? {
         WaitResult::Done(output) => Ok(output),
-        WaitResult::TimedOut(secs) => {
+        WaitResult::TimedOut(secs, out, err) => {
             #[cfg(windows)]
             if let Some(tree) = &tree {
                 tree.kill();
             }
             kill_process_group(&mut child);
             ignore_io(child.wait(), "wait after timeout kill");
-            Err(SandboxError::TimedOut(secs))
+            let drain_until = Instant::now() + PIPE_DRAIN_GRACE;
+            let (stdout, _) = finish_pipe(out, drain_until);
+            let (stderr, _) = finish_pipe(err, drain_until);
+            Err(SandboxError::TimedOut(secs, shown_output(&stdout, &stderr)))
         }
     }
 }
 
 pub(crate) enum WaitResult {
     Done(Output),
-    TimedOut(u64),
+    /// The pipes are read after the kill: until then they may stay open.
+    TimedOut(u64, Option<PipeReader>, Option<PipeReader>),
 }
 
 /// After the shell exits, keep reading its pipes this long. A process it left
@@ -369,8 +376,8 @@ impl std::io::Write for SharedBuf {
     }
 }
 
-/// A pipe drained on its own thread; `done` fires at EOF.
-struct PipeReader {
+/// A pipe drained on its own thread; `done` disconnects at EOF.
+pub(crate) struct PipeReader {
     buf: SharedBuf,
     done: mpsc::Receiver<()>,
 }
@@ -387,12 +394,10 @@ fn spawn_pipe_reader(pipe: Option<Pipe>, what: &'static str) -> Option<PipeReade
     let mut pipe = pipe?;
     let buf = SharedBuf::default();
     let mut sink = buf.clone();
-    let (tx, done) = mpsc::channel();
+    let (tx, done) = mpsc::channel::<()>();
     std::thread::spawn(move || {
         ignore_io(std::io::copy(&mut pipe, &mut sink).map(drop), what);
-        if tx.send(()).is_err() {
-            tracing::debug!("{what} receiver dropped");
-        }
+        drop(tx);
     });
     Some(PipeReader { buf, done })
 }
@@ -403,7 +408,7 @@ fn finish_pipe(reader: Option<PipeReader>, deadline: Instant) -> (Vec<u8>, bool)
         return (Vec::new(), true);
     };
     let wait = deadline.saturating_duration_since(Instant::now());
-    let closed = reader.done.recv_timeout(wait).is_ok();
+    let closed = reader.done.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Disconnected);
     (reader.buf.take(), closed)
 }
 
@@ -432,7 +437,7 @@ pub(crate) fn wait_child_timeout(
             }
             None => {
                 if Instant::now() >= deadline {
-                    return Ok(WaitResult::TimedOut(limit.as_secs().max(1)));
+                    return Ok(WaitResult::TimedOut(limit.as_secs().max(1), out, err));
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }

@@ -65,6 +65,17 @@ impl Tool for ShellTool {
     ) -> whycodes_core::ToolFuture<'a> {
         Box::pin(async move {
             let command_str = args["command"].as_str().unwrap_or("");
+            // An empty script exits 0: the model read that as a command that
+            // ran and succeeded.
+            if command_str.trim().is_empty() {
+                return ToolResult {
+                    tool_call_id: String::new(),
+                    content: "Missing required parameter `command`; nothing was run. \
+                              Parameters: command, timeout (seconds), description, background."
+                        .into(),
+                    is_error: true,
+                };
+            }
             let timeout_secs = args["timeout"].as_u64().unwrap_or(120);
 
             let request = SandboxRequest {
@@ -83,6 +94,19 @@ impl Tool for ShellTool {
             )
         })
     }
+}
+
+/// Result text for a command stopped at its timeout, with what it printed.
+pub fn timed_out_text(secs: u64, output: &str) -> String {
+    let mut text = format!(
+        "Command timed out after {secs} seconds and was stopped. \
+         Raise `timeout` for a longer run, or use `background: true`."
+    );
+    if !output.trim().is_empty() {
+        text.push_str("\nOutput before it was stopped:\n");
+        text.push_str(output);
+    }
+    text
 }
 
 fn join_error_string(e: impl std::fmt::Display) -> String {
@@ -104,9 +128,9 @@ fn shell_from_join(
                 is_error: !success,
             }
         }
-        Ok(Err(whycodes_sandbox::SandboxError::TimedOut(secs))) => ToolResult {
+        Ok(Err(whycodes_sandbox::SandboxError::TimedOut(secs, output))) => ToolResult {
             tool_call_id: String::new(),
-            content: format!("Command timed out after {secs} seconds"),
+            content: timed_out_text(secs, &output),
             is_error: true,
         },
         Ok(Err(e)) => ToolResult {
