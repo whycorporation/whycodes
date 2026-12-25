@@ -3554,3 +3554,17 @@ Follow-up 2026-09-13: `RUNNER_TEMP` + `rm -rf` also threw away instrumented rlib
 **Fix:** The reader of a pipe that is still held open keeps running. One-shot runs call `BackgroundRegistry::keep_jobs_on_exit`: their jobs write straight to `.whycodes/scratch/<id>.log`, which is read back while they run, are not killed on drop, and are named on stderr at exit. Interactive sessions still stop their jobs.
 
 **Prevention:** A process meant to outlive its parent must not hold a pipe to it. Test with a program that keeps printing: a silent one survives a closed pipe. Tests: `kept_jobs_outlive_the_runtime`, `a_server_left_behind_keeps_its_output_open`.
+
+## A timed-out command kept running under bubblewrap
+
+**Date:** 2026-12-25 · **Area:** `crates/sandbox` `policy.rs` `kill_pid_group`
+
+**Symptom:** With the Linux sandbox on, a `bash` call that hit its `timeout` (or a job stopped with `bg kill`) reported that it was stopped, but the processes the command had started kept running.
+
+**JSONL / crash:** none.
+
+**Root cause:** `bwrap --new-session` calls `setsid()`, so the command leaves the process group WhyCodes created, and `kill(-pid)` reached `bwrap` alone. `--die-with-parent` then ended the inner shell, not its children.
+
+**Fix:** When the process is `bwrap`, `kill_pid_group` also kills the groups its children lead, read from `/proc` before the first signal. `--unshare-pid` would do the same, but it also ends a server left running with `&` as soon as its command finishes. The timeout message now says that processes started with `&` were stopped too: that is intended on every platform.
+
+**Prevention:** A wrapper that starts a new session hides its children from a group kill. Tests: `run_timeout_kills_the_session_bwrap_started` (a stand-in, no bubblewrap needed), `run_timeout_kills_background_processes_under_real_bwrap`.
