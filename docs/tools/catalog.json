@@ -118,28 +118,33 @@
     },
     "profile": "core",
     "aliasOf": null,
-    "guide": "Execute a shell command in the project environment.\n\nDefault: wait for stdout/stderr (timeout 120s).\n`background=true` returns a job id immediately; use `bg` to list/read/kill.\nWhen a background job ends, its exit and last output arrive as a message\nbefore your next step (unless `wait` or `bg read` already showed it).\nLong-running non-catastrophic commands auto-detach after 20s unless\n`[tools.bash] auto_background = false`; a `timeout` shorter than that still\nstops the command. Catastrophic commands (rm -rf /,\ngit clean of home, …) stay in the foreground and still hit the permission gate.\nChild processes do not inherit provider API keys. Detached output lives under\n`.whycodes/scratch`, not the OS temp dir."
+    "guide": "Execute a shell command in the project environment.\n\nDefault: wait for stdout/stderr (timeout 120s).\n`background=true` returns a job id immediately; use `bg` to list/wait/read/kill.\nWhen a background job ends, its exit and last output arrive as a message\nbefore your next step (unless `wait` or `bg read` already showed it).\nLong-running non-catastrophic commands auto-detach after 20s unless\n`[tools.bash] auto_background = false`; a `timeout` shorter than that still\nstops the command. Catastrophic commands (rm -rf /,\ngit clean of home, …) stay in the foreground and still hit the permission gate.\nChild processes do not inherit provider API keys. Detached output lives under\n`.whycodes/scratch`, not the OS temp dir."
   },
   {
     "name": "bg",
-    "description": "Manage background shell jobs started with bash `background: true` or `schedule`. Actions: list (default), read (needs id), kill (needs id).",
+    "description": "Manage background shell jobs started with bash `background: true` or `schedule`. Actions: list (default), wait (block until the job ends; use this instead of `sleep` or repeated reads), read (needs id), kill (needs id).",
     "parameters": {
       "properties": {
         "action": {
-          "description": "list | read | kill (default list)",
+          "description": "list | wait | read | kill (default list)",
           "enum": [
             "list",
+            "wait",
             "read",
             "kill"
           ],
           "type": "string"
         },
         "id": {
-          "description": "Job id (e.g. bg-1) for read/kill",
+          "description": "Job id (e.g. bg-1) for wait/read/kill; wait without it: any job",
           "type": "string"
         },
         "max_chars": {
           "description": "Max characters of output for read (default 8000)",
+          "type": "integer"
+        },
+        "timeout_secs": {
+          "description": "Seconds wait may block (default 60, max 300)",
           "type": "integer"
         }
       },
@@ -1024,7 +1029,7 @@
     },
     "profile": "deferred",
     "aliasOf": "bash",
-    "guide": "Execute a shell command in the project environment.\n\nDefault: wait for stdout/stderr (timeout 120s).\n`background=true` returns a job id immediately; use `bg` to list/read/kill.\nWhen a background job ends, its exit and last output arrive as a message\nbefore your next step (unless `wait` or `bg read` already showed it).\nLong-running non-catastrophic commands auto-detach after 20s unless\n`[tools.bash] auto_background = false`; a `timeout` shorter than that still\nstops the command. Catastrophic commands (rm -rf /,\ngit clean of home, …) stay in the foreground and still hit the permission gate.\nChild processes do not inherit provider API keys. Detached output lives under\n`.whycodes/scratch`, not the OS temp dir."
+    "guide": "Execute a shell command in the project environment.\n\nDefault: wait for stdout/stderr (timeout 120s).\n`background=true` returns a job id immediately; use `bg` to list/wait/read/kill.\nWhen a background job ends, its exit and last output arrive as a message\nbefore your next step (unless `wait` or `bg read` already showed it).\nLong-running non-catastrophic commands auto-detach after 20s unless\n`[tools.bash] auto_background = false`; a `timeout` shorter than that still\nstops the command. Catastrophic commands (rm -rf /,\ngit clean of home, …) stay in the foreground and still hit the permission gate.\nChild processes do not inherit provider API keys. Detached output lives under\n`.whycodes/scratch`, not the OS temp dir."
   },
   {
     "name": "skill",

@@ -3,7 +3,7 @@ use serde_json::json;
 use crate::tool::{Tool, ToolContext};
 use whycodes_core::types::ToolResult;
 
-/// List / read / kill background shell jobs. Intercepted by the agent loop.
+/// List / wait for / read / kill background shell jobs. Intercepted by the agent loop.
 pub struct BgTool;
 
 impl Default for BgTool {
@@ -24,7 +24,8 @@ impl Tool for BgTool {
 
     fn description(&self) -> &str {
         "Manage background shell jobs started with bash `background: true` or `schedule`. \
-         Actions: list (default), read (needs id), kill (needs id)."
+         Actions: list (default), wait (block until the job ends; use this instead of `sleep` or \
+         repeated reads), read (needs id), kill (needs id)."
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -33,12 +34,16 @@ impl Tool for BgTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "read", "kill"],
-                    "description": "list | read | kill (default list)"
+                    "enum": ["list", "wait", "read", "kill"],
+                    "description": "list | wait | read | kill (default list)"
                 },
                 "id": {
                     "type": "string",
-                    "description": "Job id (e.g. bg-1) for read/kill"
+                    "description": "Job id (e.g. bg-1) for wait/read/kill; wait without it: any job"
+                },
+                "timeout_secs": {
+                    "type": "integer",
+                    "description": "Seconds wait may block (default 60, max 300)"
                 },
                 "max_chars": {
                     "type": "integer",

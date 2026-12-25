@@ -54,7 +54,7 @@ impl ToolProfile {
 /// Names must match `Tool::name()` registrations in `executor.rs`.
 const CORE_TOOL_NAMES: &[&str] = &[
     "bash",
-    "bg", // list/read/kill for `bash background=true`
+    "bg", // list/wait/read/kill for `bash background=true`
     "edit",
     "glob",
     "grep",

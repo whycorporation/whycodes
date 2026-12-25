@@ -32,9 +32,10 @@ pub fn wait_timeout_secs(args: &serde_json::Value) -> u64 {
         .min(WAIT_MAX_SECS)
 }
 
-/// Trimmed, non-empty `job_id` from the call arguments.
+/// Trimmed, non-empty `job_id` (`id` in a `bg` call) from the call arguments.
 pub fn wait_job_id(args: &serde_json::Value) -> Option<&str> {
     args.get("job_id")
+        .or_else(|| args.get("id"))
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|id| !id.is_empty())

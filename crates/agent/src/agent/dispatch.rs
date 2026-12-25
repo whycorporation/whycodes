@@ -64,9 +64,9 @@ impl Agent {
                 content.push_str(&id);
                 content.push_str("` started.\nCommand: ");
                 content.push_str(&command);
-                content.push_str("\nUse tool `bg` with action=list|read|kill (id=");
+                content.push_str("\nUse tool `bg` with action=wait|read|kill (id=");
                 content.push_str(&id);
-                content.push_str(").");
+                content.push_str("); wait blocks until it ends, so do not sleep or poll.");
                 ToolResult {
                     tool_call_id: call.id.clone(),
                     content,
@@ -183,9 +183,9 @@ impl Agent {
             content.push_str(&command);
             content.push_str("\nAuto-backgrounded after ");
             content.push_str(&secs);
-            content.push_str("s. Use `bg` action=read|kill (id=");
+            content.push_str("s. Use `bg` action=wait|read|kill (id=");
             content.push_str(&id);
-            content.push_str(").\n");
+            content.push_str("); wait blocks until it ends, so do not sleep or poll.\n");
             content.push_str(&tail);
             return ToolResult {
                 tool_call_id: call.id.clone(),
@@ -219,9 +219,10 @@ impl Agent {
         }
     }
 
-    /// `wait`: block until a background job finishes, a steering message is
-    /// pending for `session_id`, or the timeout elapses. The message is not
-    /// consumed here; the turn loop drains it at the start of the next step.
+    /// `wait` and `bg` action=wait: block until a background job finishes, a
+    /// steering message is pending for `session_id`, or the timeout elapses.
+    /// The message is not consumed here; the turn loop drains it at the start
+    /// of the next step.
     /// Cancellation drops this future (`execute_tool_calls` races it against
     /// the cancel flag), so nothing here outlives the turn.
     pub(crate) async fn execute_wait_tool(&self, call: &ToolCall, session_id: &str) -> ToolResult {
@@ -284,7 +285,13 @@ impl Agent {
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return wait_result(call, format!("Nothing happened in {timeout_secs} s."));
+                let mut content = format!("Nothing happened in {timeout_secs} s.");
+                if let Some(id) = job_id {
+                    // Saves the `bg read` that would follow.
+                    content.push('\n');
+                    content.push_str(&self.background.tail(id, 2_000));
+                }
+                return wait_result(call, content);
             }
             // Wakes on a job finishing; the poll still catches steering.
             self.background
@@ -388,7 +395,7 @@ impl Agent {
             }
             other => ToolResult {
                 tool_call_id: call.id.clone(),
-                content: format!("unknown bg action `{other}` (list|read|kill)"),
+                content: format!("unknown bg action `{other}` (list|wait|read|kill)"),
                 is_error: true,
             },
         }
@@ -1760,6 +1767,12 @@ pub(crate) fn mcp_read_target(call: &ToolCall) -> Option<&str> {
         .get("path")
         .and_then(|v| v.as_str())
         .and_then(|p| p.trim().strip_prefix("mcp://"))
+}
+
+/// `bg` with `action: "wait"`: `wait` under the name the model always sees
+/// (`wait` itself is deferred), so it does not poll a job with `sleep`.
+pub(crate) fn is_bg_wait(call: &ToolCall) -> bool {
+    call.name == "bg" && call.arguments.get("action").and_then(|v| v.as_str()) == Some("wait")
 }
 
 /// How often `wait` looks at the job registry and the steer inbox.
