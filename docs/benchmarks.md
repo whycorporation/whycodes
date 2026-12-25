@@ -1526,6 +1526,23 @@ stays so a range read can reach them. Request 2 total 12,736 → 10,975
 (uncached 4,390 → 2,629); session total 135,092 → **120,950 (−10%)**,
 uncached 18,668 → 16,889.
 
+**Waiting for a background job (2026-12-26).** In a 28-task agent benchmark
+run, 6.6M of 34.1M input tokens (19%) went to steps that only polled a job:
+`bg read` again and again, or `sleep 30`, which is itself moved to the
+background after 20 s. The `wait` tool existed but is deferred, so the model
+never saw it. `bg` now has a `wait` action (59 tokens more schema per request)
+and the "moved to the background" note names it. Same task on a live model,
+three runs each: run a 75-second script and write the code it prints to a file.
+
+| | Input tokens (mean) | Range | Steps | Finished |
+|---|---|---|---|---|
+| v0.6.45 | 207,908 | 163,831–262,330 | 34–52 | 2 of 3 |
+| `bg` `wait` | **20,000 (−90%)** | 12,547–27,708 | 5–9 | 3 of 3 |
+
+The same data showed that the fixed part of a request (system prompt and tool
+schemas, about 4.2k tokens) was 9–19% of the input on the two largest runs and
+is nearly always read from the cache, so trimming it is worth much less.
+
 ## Token accounting reconciliation (2026-08-14)
 
 Providers report usage; we persist those numbers (not the char/4 heuristic)

@@ -3950,7 +3950,13 @@ async fn execute_wait_tool_times_out_while_a_job_runs() {
     let named = a
         .execute_wait_tool(&tc("wait", json!({"timeout_secs": 0, "job_id": id})), "s1")
         .await;
-    assert_eq!(named.content, "Nothing happened in 0 s.");
+    // A named job that is still running comes with its output so far.
+    assert!(
+        named
+            .content
+            .starts_with(&format!("Nothing happened in 0 s.\n[{id} running]")),
+        "{named:?}"
+    );
     a.background.kill_all();
 }
 

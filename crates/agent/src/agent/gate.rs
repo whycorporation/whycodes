@@ -616,14 +616,14 @@ impl Agent {
         } else if tc.name == "swarm" {
             self.execute_swarm_tool(tc, session, provider_name, model, api_key, events)
                 .await
+        } else if tc.name == "wait" || super::dispatch::is_bg_wait(tc) {
+            self.execute_wait_tool(tc, &session.id).await
         } else if tc.name == "bg" {
             self.execute_bg_tool(tc)
         } else if let Some(rest) = super::dispatch::mcp_read_target(tc) {
             self.execute_mcp_read(tc, rest).await
         } else if tc.name == "schedule" {
             self.execute_schedule_tool(tc, tool_ctx, events).await
-        } else if tc.name == "wait" {
-            self.execute_wait_tool(tc, &session.id).await
         } else if tc.name == "tool_search" {
             self.execute_tool_search(tc)
         } else if tc.name == "worktree" {

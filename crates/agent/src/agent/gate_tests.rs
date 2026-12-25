@@ -1979,3 +1979,43 @@ async fn speculative_read_runs_under_a_question_intent() {
         "a read is allowed under any intent: early result used"
     );
 }
+
+#[tokio::test]
+async fn bg_wait_blocks_until_the_named_job_ends() {
+    let a = Agent::new(info("build"));
+    let (session, ctx) = session_ctx(&a);
+    let id = a
+        .background
+        .start_shell(
+            gate_hang_cmd(),
+            std::env::temp_dir(),
+            whycodes_core::SandboxSettings::off(),
+            Some("hang".into()),
+        )
+        .expect("start");
+    let out = a
+        .execute_tool_calls(
+            &[tc(
+                "bg",
+                json!({"action": "wait", "id": id, "timeout_secs": 30}),
+            )],
+            &session,
+            &ctx,
+            "script",
+            "m",
+            "k",
+            &None,
+            &None,
+            None,
+            &mut Vec::new(),
+        )
+        .await
+        .expect("bg wait");
+    assert!(!out[0].is_error, "{out:?}");
+    assert!(
+        out[0]
+            .content
+            .starts_with(&format!("Background job `{id}` finished")),
+        "{out:?}"
+    );
+}

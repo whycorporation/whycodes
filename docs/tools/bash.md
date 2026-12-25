@@ -21,7 +21,7 @@ The model reads this with `read agent://tools/bash`.
 Execute a shell command in the project environment.
 
 Default: wait for stdout/stderr (timeout 120s).
-`background=true` returns a job id immediately; use `bg` to list/read/kill.
+`background=true` returns a job id immediately; use `bg` to list/wait/read/kill.
 When a background job ends, its exit and last output arrive as a message
 before your next step (unless `wait` or `bg read` already showed it).
 Long-running non-catastrophic commands auto-detach after 20s unless

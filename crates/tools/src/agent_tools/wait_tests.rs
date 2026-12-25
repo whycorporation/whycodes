@@ -48,4 +48,8 @@ fn job_id_is_trimmed_and_optional() {
     assert_eq!(wait_job_id(&json!({"job_id": "   "})), None);
     assert_eq!(wait_job_id(&json!({"job_id": 3})), None);
     assert_eq!(wait_job_id(&json!({"job_id": " bg-2 "})), Some("bg-2"));
+    assert_eq!(
+        wait_job_id(&json!({"action": "wait", "id": "bg-3"})),
+        Some("bg-3")
+    );
 }

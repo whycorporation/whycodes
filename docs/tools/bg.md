@@ -3,15 +3,16 @@
 
 > Profile: core · Permission key: `[permission] bg`
 
-Manage background shell jobs started with bash `background: true` or `schedule`. Actions: list (default), read (needs id), kill (needs id).
+Manage background shell jobs started with bash `background: true` or `schedule`. Actions: list (default), wait (block until the job ends; use this instead of `sleep` or repeated reads), read (needs id), kill (needs id).
 
 ## Parameters
 
 | Name | Type | Required | Description |
 |---|---|---|---|
-| `action` | one of `list`, `read`, `kill` | no | list \| read \| kill (default list) |
-| `id` | string | no | Job id (e.g. bg-1) for read/kill |
+| `action` | one of `list`, `wait`, `read`, `kill` | no | list \| wait \| read \| kill (default list) |
+| `id` | string | no | Job id (e.g. bg-1) for wait/read/kill; wait without it: any job |
 | `max_chars` | integer | no | Max characters of output for read (default 8000) |
+| `timeout_secs` | integer | no | Seconds wait may block (default 60, max 300) |
 
 ## Related
 

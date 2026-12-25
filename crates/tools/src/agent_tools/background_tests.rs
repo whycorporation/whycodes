@@ -13,7 +13,10 @@ async fn execute_reports_missing_intercept() {
     assert_eq!(t.name(), "bg");
     assert!(!t.description().is_empty());
     let params = t.parameters();
-    assert_eq!(params["properties"]["action"]["enum"][0], "list");
+    assert_eq!(
+        params["properties"]["action"]["enum"],
+        serde_json::json!(["list", "wait", "read", "kill"])
+    );
     let r = t
         .execute(serde_json::json!({}), &ToolContext::new("."))
         .await;

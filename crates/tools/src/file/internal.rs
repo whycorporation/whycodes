@@ -148,7 +148,7 @@ fn tool_guide(name: &str) -> Option<&'static str> {
         "bash" | "shell" => {
             "Execute a shell command in the project environment.\n\n\
              Default: wait for stdout/stderr (timeout 120s).\n\
-             `background=true` returns a job id immediately; use `bg` to list/read/kill.\n\
+             `background=true` returns a job id immediately; use `bg` to list/wait/read/kill.\n\
              When a background job ends, its exit and last output arrive as a message\n\
              before your next step (unless `wait` or `bg read` already showed it).\n\
              Long-running non-catastrophic commands auto-detach after 20s unless\n\
