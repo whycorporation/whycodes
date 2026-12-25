@@ -803,6 +803,7 @@ fn wait_child_timeout_without_pipes_and_kill_unused_pid() {
     assert!(matches!(result, crate::policy::WaitResult::Done(_)));
 
     crate::kill_pid_group(u32::MAX);
+    assert!(!crate::pid_group_alive(i32::MAX as u32));
 }
 
 #[cfg(unix)]

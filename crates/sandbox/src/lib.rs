@@ -22,7 +22,7 @@ pub use clean::clean_terminal_output;
 pub use host::{EMBEDDED_SHELL_NAME, embedded_shell, host_shell_name, set_embedded_shell};
 pub use policy::{
     Backend, PreparedCommand, SandboxError, SandboxOutcome, SandboxRequest, first_sighting,
-    kill_pid_group, prepare, prepare_with, run, run_timeout,
+    kill_pid_group, pid_group_alive, prepare, prepare_with, run, run_timeout,
 };
 #[cfg(windows)]
 pub use process_tree::ProcessTree;

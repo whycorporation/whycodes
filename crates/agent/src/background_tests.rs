@@ -852,6 +852,7 @@ fn scratch_log_persists_and_skips_failures() {
         file: std::fs::File::open(&path).unwrap(),
         path: path.clone(),
         len: 0,
+        written_by_job: false,
     };
     read_only.append("nope");
     assert_eq!(read_only.len, 0);
@@ -1023,7 +1024,111 @@ async fn a_process_left_holding_the_pipe_does_not_keep_the_job_running() {
     assert_eq!(status, JobStatus::Done);
     let out = reg.read(&id, 10_000).expect("read");
     assert!(out.contains("started"), "{out}");
-    assert!(out.contains("still holds it open"), "{out}");
+    assert!(out.contains(&leftover_note(&id)), "{out}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_left_behind_keeps_its_output_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let reg = BackgroundRegistry::new(4);
+    // Closing the pipe after the grace killed the loop at its next `echo`.
+    let id = reg
+        .start_shell(
+            "(sleep 3; echo late; echo alive > alive) & echo started",
+            dir.path().to_path_buf(),
+            SandboxSettings::off(),
+            None,
+        )
+        .expect("start");
+    let wait = PIPE_DRAIN_GRACE + Duration::from_secs(3);
+    assert_eq!(reg.wait_until_idle(&id, wait).await, JobStatus::Done);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(dir.path().join("alive").exists(), "killed by SIGPIPE");
+    assert!(reg.read(&id, 10_000).expect("read").contains("late"));
+}
+
+#[cfg(unix)]
+#[test]
+fn kept_jobs_outlive_the_runtime() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let reg = BackgroundRegistry::new(4);
+    assert!(reg.kept_jobs_notice().is_none());
+    reg.keep_jobs_on_exit();
+    assert!(reg.kept_jobs_notice().is_none(), "nothing runs yet");
+    let start = |cmd: &str| {
+        reg.start_shell(cmd, dir.path().into(), SandboxSettings::off(), None)
+            .expect("start")
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (server, shell) = rt.block_on(async {
+        let server = start("while :; do echo tick; sleep 0.1; done");
+        let shell = start("sleep 4 & echo started >&2");
+        let wait = Duration::from_secs(8);
+        assert_eq!(reg.wait_until_idle(&shell, wait).await, JobStatus::Done);
+        (server, shell)
+    });
+    let out = reg.read(&shell, 10_000).expect("read");
+    assert!(out.contains("started\n"), "{out}");
+    assert!(out.contains("is still running"), "{out}");
+    assert!(reg.read(&server, 10_000).expect("read").contains("tick"));
+    let notice = reg.kept_jobs_notice().expect("one job is running");
+    assert!(notice.starts_with("Left running: bg-1 (pid "), "{notice}");
+    assert!(!notice.contains("bg-2"), "{notice}");
+
+    drop(rt);
+    let log = whycodes_core::project_scratch_dir(dir.path()).join("bg-1.log");
+    let len = || std::fs::metadata(&log).expect("log").len();
+    let before = len();
+    std::thread::sleep(Duration::from_millis(600));
+    let grew = len() > before;
+    reg.kill(&server).expect("kill");
+    assert!(grew, "the job died with the runtime");
+}
+
+#[tokio::test]
+async fn a_log_the_job_writes_is_followed_and_kept_small() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, log) = claim_job_log(&AtomicU64::new(1), dir.path());
+    let mut inner = sample_job(JobStatus::Running, "");
+    inner.log = log;
+    let job = Arc::new(Mutex::new(inner));
+    let (path, mut out, _err) = write_to_log(&job).expect("handles");
+
+    let ended = Arc::new(tokio::sync::Notify::new());
+    // Windows refuses to resize through an append-only handle.
+    let resize = std::fs::OpenOptions::new().write(true).open(&path);
+    let grown = resize.and_then(|f| f.set_len(MAX_JOB_LOG_BYTES));
+    grown.expect("grow");
+    let follow = tokio::spawn(follow_log(
+        path.clone(),
+        Arc::clone(&job),
+        Arc::clone(&ended),
+    ));
+    for _ in 0..400 {
+        if std::fs::metadata(&path).unwrap().len() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    out.write_all("after ş".as_bytes()).expect("write");
+    // Ends inside a char.
+    out.write_all(&[0xe2, 0x82]).expect("write");
+    ended.notify_one();
+    follow.await.expect("follow");
+    assert!(lock(&job).output.ends_with("after ş\u{fffd}"));
+    assert!(std::fs::metadata(&path).unwrap().len() < 100);
+
+    // No log, or one that is gone: pipes are used, and reading back ends.
+    std::fs::remove_file(&path).expect("remove");
+    assert!(write_to_log(&job).is_none());
+    follow_log(path, Arc::clone(&job), ended).await;
+    lock(&job).log = None;
+    assert!(write_to_log(&job).is_none());
 }
 
 /// Live and not a zombie (a killed orphan may wait for init to reap it).
@@ -1113,7 +1218,7 @@ async fn kill_ends_the_shells_children_on_windows() {
         "pipe stayed open after kill: {:?}",
         t0.elapsed()
     );
-    assert!(!lock(&job).output.contains("still holds it open"));
+    assert!(!lock(&job).output.contains("still running"));
 }
 
 #[test]

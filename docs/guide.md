@@ -1661,6 +1661,10 @@ auto-detached, on every sandbox backend and shell — gets
 directory. The directory is created just before the command runs; a `swarm`
 worker in its own git worktree gets that worktree's scratch dir, and files under it are not merged back into the project.
 
+`whycodes generate` leaves background jobs running when it exits, so a server
+the task asked for still answers afterwards; it names them on stderr (`Left
+running: bg-1 (pid 4242) ...`). The TUI stops its jobs when the session ends.
+
 The first command in a project per WhyCodes process prunes the scratch dir
 in the background: entries untouched for 7 days go first (a directory
 counts as touched when anything inside it is), then the oldest entries until
