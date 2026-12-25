@@ -372,6 +372,49 @@ fn append_skills_catalog(system_prompt: &str, project_path: &std::path::Path) ->
     format!("{system_prompt}\n\n{catalog}")
 }
 
+/// Text of `prompts/build.txt` that only makes sense with a user at the
+/// terminal, and what an unattended run gets instead.
+const INTERACTIVE_PROMPT_PARTS: &[(&str, &str)] = &[
+    (
+        "outline a plan, use `question` if needed; **do not** start a large rewrite unprompted",
+        "outline a plan; **do not** start a large rewrite unprompted",
+    ),
+    (
+        "Prefer a short `question` or a brief plan over guessing destructive edits",
+        "Take the least destructive reading and state the assumption",
+    ),
+    (
+        "\
+- If unsure about scope or risk, use the `question` tool before mutating.
+  Prefer structured options (`questions` + `options` with label/description; put the
+  recommended choice first). The UI offers multi-select and an Other free-text path.
+  Do not dump long free-form lists of choices in prose when `question` can capture the decision.
+",
+        "",
+    ),
+    (
+        " The user sees this list **live at the top** of the session.",
+        "",
+    ),
+    (
+        "\
+## Auto approval mode
+When the session approval overlay is **auto** (default):
+- Do **not** call `question` while any todo is `pending` / `in_progress` or a `task` / background job is still running. Finish or cancel that work first.
+- If a tool fails, retry it a few times with a different approach before asking the user.
+- Only use `question` after the list is empty or fully terminal, or when a decision is truly blocking and no reasonable default exists.
+
+## Mode switches
+- Pure Q&A sessions: user can use **ask** mode (Ctrl+T) for hard read-only.
+- Design-first work: **plan** mode (Ctrl+T) for a structured plan before build.
+",
+        "\
+## When a tool fails
+Retry a few times with a different approach before giving up on it.
+",
+    ),
+];
+
 /// Name of the built-in operator agent (see `prompts/whycodes.txt`).
 pub const WHYCODES_AGENT: &str = "whycodes";
 
@@ -1389,6 +1432,17 @@ impl Agent {
             "scout" => include_str!("../../prompts/explore.txt").to_string(),
             _ => DEFAULT_SYSTEM_PROMPT.to_string(),
         }
+    }
+
+    /// The built-in build prompt inside `system_prompt` without the parts that
+    /// need a user at the terminal: the `question` tool, the live task list and
+    /// mode switches. Any other text, such as a custom prompt, is unchanged.
+    pub fn without_interactive_parts(system_prompt: &str) -> String {
+        let mut unattended = DEFAULT_SYSTEM_PROMPT.to_string();
+        for (interactive, replacement) in INTERACTIVE_PROMPT_PARTS {
+            unattended = unattended.replacen(interactive, replacement, 1);
+        }
+        system_prompt.replacen(DEFAULT_SYSTEM_PROMPT, &unattended, 1)
     }
 
     /// Append runtime environment facts the model needs for time-sensitive work.

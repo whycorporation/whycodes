@@ -81,6 +81,9 @@ fn structured_runs_hide_question_and_say_no_one_answers() {
     let prompt = with_non_interactive_note("base".into());
     assert!(prompt.starts_with("base\n\n# Non-interactive run\n"));
     assert!(prompt.contains("Do not ask the user"));
+
+    let build = with_non_interactive_note(whycodes_agent::Agent::system_prompt_for("build"));
+    assert!(!build.contains("`question`"), "{build}");
 }
 
 #[test]
