@@ -320,9 +320,13 @@ impl Agent {
             // Full-replace compact when over the configured token threshold —
             // and only while the circuit breaker has not tripped.
             let _truncated = session.truncate_large_tool_results();
-            // Old results shrink in batches: each pass rewrites the cached
-            // prefix, so one pass per step missed the cache every step.
-            if session.old_tool_results_due() {
+            // Old results stay whole while the context has room: a model that
+            // lost a file it read a few steps ago reads it again. Once the
+            // context is filling they shrink in batches: each pass rewrites
+            // the cached prefix, so one per step missed the cache every step.
+            if session.token_count_cached() > self.shrink_threshold_for(provider_name, model)
+                && session.old_tool_results_due()
+            {
                 let spilled = session.spill_old_tool_results(&mut super::spill::artifact_store(
                     session.project_path.clone(),
                 ));
