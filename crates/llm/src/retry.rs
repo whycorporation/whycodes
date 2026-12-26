@@ -170,6 +170,8 @@ where
 {
     let started = Instant::now();
     let mut attempt: usize = 0;
+    // Tries and time spent waiting out a rate limit under `rate_limit_wait`.
+    let mut waited = (0, Duration::ZERO);
 
     loop {
         attempt += 1;
@@ -184,8 +186,18 @@ where
             Err(e) => {
                 let classified = classify(&e);
                 let attempt_ms = attempt_t0.elapsed().as_millis() as u64;
-                let Some(budget) = retry_budget(policy, &classified, attempt, started.elapsed())
-                else {
+                // Another error after a rate limit has its own budget left: a
+                // 502 is not final because the 429s before it took a minute.
+                let limited = classified.kind == ErrorKind::RateLimited;
+                let (used, spent) = if limited {
+                    (attempt, started.elapsed())
+                } else {
+                    (
+                        attempt - waited.0,
+                        started.elapsed().saturating_sub(waited.1),
+                    )
+                };
+                let Some(budget) = retry_budget(policy, &classified, used, spent) else {
                     log_retry_give_up(
                         op,
                         attempt,
@@ -198,9 +210,9 @@ where
                     return Err(e);
                 };
 
-                let delay = policy.sleep_duration(attempt, &classified);
+                let delay = policy.sleep_duration(used, &classified);
                 // Zero only on that first retry past the budget: it goes at once.
-                let remaining = budget.saturating_sub(started.elapsed());
+                let remaining = budget.saturating_sub(spent);
                 let delay = delay.min(remaining);
 
                 log_retry_again(RetryAgainFields {
@@ -215,6 +227,10 @@ where
                     attempt_ms,
                 });
                 sleep(delay).await;
+                if limited && !policy.rate_limit_wait.is_zero() {
+                    waited.0 += 1;
+                    waited.1 += attempt_t0.elapsed();
+                }
             }
         }
     }

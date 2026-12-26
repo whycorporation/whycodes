@@ -250,6 +250,40 @@ async fn the_rate_limit_window_covers_only_rate_limits() {
     assert_eq!(tries.load(Ordering::SeqCst), 2, "the usual budget");
 }
 
+/// A 502 after a long rate limit has its own tries and time left: the wait
+/// for the 429s is not charged to it.
+#[tokio::test]
+async fn waiting_out_a_rate_limit_leaves_the_usual_budget_for_other_errors() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // Answers in order; the last one repeats.
+    let run = |errors: &'static [u16]| async move {
+        let tries = AtomicUsize::new(0);
+        let result = execute_with_policy(
+            &rate_limit_policy(Duration::from_secs(30)),
+            "busy",
+            || async {
+                let n = tries.fetch_add(1, Ordering::SeqCst);
+                match errors.get(n) {
+                    Some(429) => {
+                        // Longer than `max_elapsed`, so the wait would use it up.
+                        tokio::time::sleep(Duration::from_millis(3)).await;
+                        Err(whycodes_core::Error::llm(
+                            "API error (429): too many requests; retry-after: 0",
+                        ))
+                    }
+                    Some(_) => Err(whycodes_core::Error::llm("API error (502): bad gateway")),
+                    None => Ok(()),
+                }
+            },
+        )
+        .await;
+        (result.is_ok(), tries.load(Ordering::SeqCst))
+    };
+    assert_eq!(run(&[429, 429, 429, 502]).await, (true, 5));
+    // The usual budget still ends: one retry, then the second 502 is final.
+    assert_eq!(run(&[429, 429, 502, 502]).await, (false, 4));
+}
+
 #[tokio::test]
 async fn a_rate_limit_stops_when_the_window_ends() {
     let err = execute_with_policy(
