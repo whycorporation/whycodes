@@ -9,6 +9,15 @@ fn classifies_omniroute_500_json() {
     assert_eq!(c.status, Some(500));
 }
 
+/// The form `stream_error_message` gives an error sent inside a stream. As
+/// `Unknown` it ended the turn instead of re-sending the step.
+#[test]
+fn classifies_a_server_error_reported_mid_stream() {
+    let c = classify_message("(upstream_stream_error server_error) The model failed mid-stream.");
+    assert_eq!(c.kind, ErrorKind::Server);
+    assert!(c.retryable);
+}
+
 #[test]
 fn classifies_429() {
     let c = classify_message("OpenAI API error (429): Rate limit exceeded");

@@ -241,9 +241,9 @@ pub fn classify_message(raw: &str) -> ClassifiedError {
 
     // Server errors (5xx + proxy language).
     let looks_server = matches!(status, Some(s) if (500..600).contains(&s))
-        || lower.contains("\"type\":\"server_error\"")
-        || lower.contains("\"code\":\"internal_server_error\"")
-        || lower.contains("internal_server_error")
+        // Also covers `internal_server_error` and the `(code type) message`
+        // form a mid-stream error is reported in.
+        || lower.contains("server_error")
         || lower.contains("api_error")
         || lower.contains("internal server error")
         || lower.contains("overloaded")

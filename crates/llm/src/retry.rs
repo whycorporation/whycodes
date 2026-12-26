@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 use tracing::{info, warn};
 
-use crate::error_class::{ClassifiedError, ErrorKind, classify};
+use crate::error_class::{ClassifiedError, classify};
 
 /// Default extra attempts after the first failure (4 tries total).
 pub const DEFAULT_MAX_RETRIES: usize = 3;
@@ -36,10 +36,10 @@ pub struct RetryPolicy {
     pub max_elapsed: Duration,
     /// Full jitter: sleep uniform random in `[0, computed_backoff]`.
     pub full_jitter: bool,
-    /// How long a rate limit (429) may keep being retried, counted from the
-    /// first attempt, past `max_retries` and `max_elapsed`. Zero keeps the
-    /// ordinary budget. A limit whose wait the provider says is too long
-    /// (not retryable) is never waited out.
+    /// How long a retryable failure (429, 5xx, timeout, no connection) may
+    /// keep being retried, counted from the first attempt, past `max_retries`
+    /// and `max_elapsed`. Zero keeps the ordinary budget. A limit whose wait
+    /// the provider says is too long (not retryable) is never waited out.
     pub rate_limit_wait: Duration,
 }
 
@@ -144,8 +144,9 @@ fn retry_budget(
     if !classified.retryable {
         return None;
     }
-    // A rate limit may be waited out past the retry count.
-    if classified.kind == ErrorKind::RateLimited && elapsed < policy.rate_limit_wait {
+    // A busy provider may be waited out past the retry count. It says so in
+    // more than one way: 429, 502 "service is busy", a timeout.
+    if elapsed < policy.rate_limit_wait {
         return Some(policy.rate_limit_wait);
     }
     // `attempt` is 1-based; retries already used = attempt - 1. The first
@@ -170,8 +171,6 @@ where
 {
     let started = Instant::now();
     let mut attempt: usize = 0;
-    // Tries and time spent waiting out a rate limit under `rate_limit_wait`.
-    let mut waited = (0, Duration::ZERO);
 
     loop {
         attempt += 1;
@@ -186,18 +185,8 @@ where
             Err(e) => {
                 let classified = classify(&e);
                 let attempt_ms = attempt_t0.elapsed().as_millis() as u64;
-                // Another error after a rate limit has its own budget left: a
-                // 502 is not final because the 429s before it took a minute.
-                let limited = classified.kind == ErrorKind::RateLimited;
-                let (used, spent) = if limited {
-                    (attempt, started.elapsed())
-                } else {
-                    (
-                        attempt - waited.0,
-                        started.elapsed().saturating_sub(waited.1),
-                    )
-                };
-                let Some(budget) = retry_budget(policy, &classified, used, spent) else {
+                let spent = started.elapsed();
+                let Some(budget) = retry_budget(policy, &classified, attempt, spent) else {
                     log_retry_give_up(
                         op,
                         attempt,
@@ -210,7 +199,7 @@ where
                     return Err(e);
                 };
 
-                let delay = policy.sleep_duration(used, &classified);
+                let delay = policy.sleep_duration(attempt, &classified);
                 // Zero only on that first retry past the budget: it goes at once.
                 let remaining = budget.saturating_sub(spent);
                 let delay = delay.min(remaining);
@@ -227,10 +216,6 @@ where
                     attempt_ms,
                 });
                 sleep(delay).await;
-                if limited && !policy.rate_limit_wait.is_zero() {
-                    waited.0 += 1;
-                    waited.1 += attempt_t0.elapsed();
-                }
             }
         }
     }
@@ -275,9 +260,9 @@ struct RetryAgainFields<'a> {
     attempt: usize,
     next_attempt: usize,
     /// Wall-clock budget this retry is being allowed against: the ordinary
-    /// `max_elapsed`, or `rate_limit_wait` when a 429 is being waited out.
-    /// Logging the retry *count* cap here read as a violated limit once a
-    /// rate-limit wait pushed `attempt` past it.
+    /// `max_elapsed`, or `rate_limit_wait` when the provider is waited out.
+    /// Logging the retry *count* cap here read as a violated limit once that
+    /// wait pushed `attempt` past it.
     budget_ms: u128,
     elapsed_ms: u128,
     kind: &'a str,
