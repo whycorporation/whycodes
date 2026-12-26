@@ -1558,6 +1558,20 @@ the five tours was valid but poor (length 163,818 against 13,015–16,005). Two
 prompt rules tried first ("write a first version early", "delete build
 leftovers") made no clear difference and were not added.
 
+On real benchmark tasks the gain is not shown. Eight tasks that had timed out
+before, one run each on a slow free model: 4 of 8 solved with `--time-limit
+840`, 3 of 8 without. The extra one ended by itself well before the limit, and
+none of the three runs that reached the limit was solved. Six tasks on a fast
+model: 2 of 6 either way, with no run near its limit.
+
+Also tried on real tasks and not added:
+
+- One "check the request against what is on disk" note at the first stop: 8 of
+  20 solved with and without it, runs 1.5 times as long.
+- A note when the same file change is made for the third time: seen in 2 of 290
+  runs; with it the model still went on by hand in 16 of 24 replays (21 of 24
+  without).
+
 ## Token accounting reconciliation (2026-08-14)
 
 Providers report usage; we persist those numbers (not the char/4 heuristic)
