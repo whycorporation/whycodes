@@ -87,8 +87,8 @@ pub struct Agent {
     /// `[session] stream_retry_secs`: window for re-sending a step whose
     /// stream dropped mid-response (default 60s). Zero = off.
     stream_retry: std::time::Duration,
-    /// `[session] rate_limit_wait_secs`: how long a 429 on opening a step's
-    /// stream keeps being retried. Zero = the transport's usual budget.
+    /// `[session] rate_limit_wait_secs`: how long a busy or unreachable
+    /// provider keeps being retried when a step's stream is opened. Zero = the transport's usual budget.
     rate_limit_wait: std::time::Duration,
     /// Longest silence between stream events before the step counts as a
     /// dropped stream (retried like one). A proxy that stops sending without

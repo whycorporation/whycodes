@@ -1504,7 +1504,8 @@ pub struct SessionConfig {
     /// drop. The partial draft is discarded. Default 60; `0` turns it off.
     #[serde(default = "default_stream_retry_secs")]
     pub stream_retry_secs: u64,
-    /// Keep retrying a rate-limited (429) request for up to this many
+    /// Keep retrying a request that fails because the provider is busy or
+    /// unreachable (429, 5xx, timeout, no connection) for up to this many
     /// seconds from its first attempt, past the usual four tries and one
     /// minute. Default 0 keeps that budget; unattended runs on a busy
     /// provider set a few minutes.

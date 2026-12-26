@@ -243,7 +243,9 @@ of that step executed.
 | `model_race`, `race_after_ms` (default `off`, 800) | `[session]`, `types.rs:1364-1372` | first-token race (not a retry) |
 | `whycodes auth login <provider>` | CLI | registers an OAuth source so a 401 may refresh once |
 
-No configuration changes the retry counts, delays or elapsed cap: callers
+`session.rate_limit_wait_secs` (default 0) lets every retryable failure of a
+step's open be retried for that long, past the counts and the elapsed cap.
+Nothing else changes the retry counts, delays or elapsed cap: callers
 construct `RetryPolicy` in code (`transport.rs:27-35`, `compact.rs:136-142`).
 No env var overrides them (grep `WHYCODES_` in `crates/llm`, `crates/agent`).
 
