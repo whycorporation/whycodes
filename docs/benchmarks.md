@@ -1506,6 +1506,31 @@ misses 14 → 8 → 2 and cost with cache 441,571 → 172,007 → 132,675, withi
 0.5% of the Windows figures. Start-up on the same Mac: `--version` 3.8 ms,
 `--help` 4.6 → 4.0 ms, `config show` 5.4 → 5.0 ms (v0.6.33 → v0.6.34).
 
+**Old results stay whole while the context has room (2026-12-27).** Replays
+cannot show what a model does after its context was cut: it reads the file
+again. On real refactoring tasks 49% of the tool output was text the model had
+already seen more than four tool calls earlier. Spill and prune now wait until
+the conversation passes half of what it may grow to (75k tokens by default).
+
+Measured on 11 SWE-Bench-ProMax v2 tasks (six languages, DeepSeek V4.1 Flash,
+high effort, 60-minute limit, no internet in the container), both builds on the
+same day, six of the tasks twice: 17 pairs.
+
+| | Before | After | Change |
+|---|---|---|---|
+| Tasks passed | 5 | 5 (the same) | none |
+| Tool output already seen | 49% | 43% | |
+| Tool calls | 5,127 | 3,801 | −26% |
+| Steps | 2,333 | 1,950 | −16% |
+| Uncached input | 15.4M | 11.8M | −23% |
+| Cached input | 189.1M | 163.8M | −13% |
+| Cost of input, cache read at 0.1× | 34.3M | 28.2M | −18% |
+
+Per task the input cost falls 23% (two standard errors: 12% to 32%). Single runs
+vary a lot: 13 of 17 pairs got cheaper, and the worst read 32% more, then 1%
+less in the second round. Run time fell 12% in the first round and 4% in the
+second, so no speed claim. The pass rate did not change.
+
 **Similar-line collapse (2026-11-24).** Request 6's failing test prints 4,000
 `test case_N ... ok` lines, and every later request carried them. Command
 output now keeps the first and last line of a run of eight or more lines that
