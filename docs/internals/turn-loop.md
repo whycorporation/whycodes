@@ -117,9 +117,10 @@ In order, at the top of the `loop`:
 5. Cancel check → `TurnEvent::Cancelled` + `Error::Agent("Cancelled")`.
 6. `turn_count += 1`; with `max_turns = Some(n)`, step `n+1` fails with
    `Exceeded maximum turns`.
-7. Tool-result hygiene on the session: `truncate_large_tool_results`,
-   `prune_old_tool_results`, and `shake_old_tool_results` once the cached
-   token count exceeds 3/4 of `compaction_threshold`.
+7. Tool-result hygiene on the session: `truncate_large_tool_results`; spill
+   and `prune_old_tool_results` once the cached token count exceeds half of
+   what the conversation may grow to (`shrink_threshold_for`); and
+   `shake_old_tool_results` once it exceeds 3/4 of `compaction_threshold`.
 8. Auto-compact: when `compaction_threshold > 0` and the session is over it,
    `compact_session` (`crates/agent/src/agent/compact.rs`; runs `pre_compact`
    hooks, LLM summary or local stub) runs before the request. Three

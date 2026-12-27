@@ -40,7 +40,13 @@ shake_old_tool_results        all but last 4 tool msgs <= 512    (TOOL_RESULT_SH
                               only when tokens > 3/4 * compaction_threshold
 ```
 
-Spill and prune run only when the results they would shrink can free at
+In the main loop, spill and prune wait until the conversation passes half of
+the compaction threshold or of the model's window, whichever is smaller
+(`Agent::shrink_threshold_for`). Below that the results stay whole: a model
+that lost a file it read a few steps ago reads it again. Subagents never
+compact, so they prune from the start.
+
+They also run only when the results they would shrink can free at
 least 16 KiB (`Session::old_tool_results_due`, `SHRINK_BATCH_CHARS`). Every pass
 rewrites messages inside the provider's cached prefix, so a pass per step
 missed the cache on most steps; batching keeps the context nearly as small with
@@ -391,8 +397,8 @@ the 48 000-char transcript cap, or the 3-pass breaker.
   dropped by compaction.
 - Hook feedback appended to a prompt (`<hook-context>`) and steering messages
   before `U_last` are summarized, not preserved.
-- Caps and prune rewrite old tool results in place on every step, which also
-  changes the cached prompt prefix the first time they fire (see
+- Caps, spill and prune rewrite old tool results in place, which also
+  changes the cached prompt prefix each time they fire (see
   [prompt-cache.md](prompt-cache.md)).
 - Subagents never compact.
 - The TUI scrollback is not refreshed after an automatic compaction.
