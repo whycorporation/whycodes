@@ -446,9 +446,15 @@ async fn secret_placeholders_are_restored_before_the_tool_runs() {
 }
 
 #[tokio::test]
-async fn old_tool_outputs_are_spilled_to_scratch_before_the_step() {
+async fn old_tool_outputs_are_spilled_to_scratch_once_the_context_fills() {
     let dir = tempfile::tempdir().unwrap();
-    let agent = agent_with(Vec::new(), vec![ScriptedStep::Text("summarized".into())]);
+    let mut agent = agent_with(
+        Vec::new(),
+        vec![
+            ScriptedStep::Text("summarized".into()),
+            ScriptedStep::Text("again".into()),
+        ],
+    );
     let mut session = Session::new(dir.path().to_path_buf(), "test".into());
     session.add_user_message("look at the logs");
     for i in 0..6 {
@@ -463,6 +469,18 @@ async fn old_tool_outputs_are_spilled_to_scratch_before_the_step() {
         text: "read the logs".into(),
     }]);
     session.add_user_message("what do they say?");
+    // About 30k tokens against a threshold of 150k: nothing is shrunk, so
+    // the model does not have to read the logs again.
+    agent
+        .run_turn(&mut session, "script", MODEL, "k", Some(2))
+        .await
+        .unwrap();
+    let whole = session.messages[1].content.as_text().unwrap();
+    assert!(whole.starts_with("log 0\n") && whole.len() > 20_000);
+
+    // The same conversation past half of a smaller threshold.
+    agent.compaction_threshold = 50_000;
+    session.add_user_message("and now?");
     agent
         .run_turn(&mut session, "script", MODEL, "k", Some(2))
         .await

@@ -2681,7 +2681,7 @@ With `position = view_start = total - height` that never reaches the track end.
 | Metrics | JSONL `turn.step` / `turn.done` (`ttft_ms`, `step_ms`, `tool_batch_ms`, cache tokens) |
 | Model routing | trivial chat → `model_fast` or haiku/mini sibling |
 | Perm queue | multi-ask VecDeque; parallel Ask-safe tools |
-| Tool prune | every step: cap + older tools → 2k chars; compact when over threshold |
+| Tool prune | every step: cap; past half of the threshold also older tools → 2k chars; compact when over threshold |
 | Auto-compact | before each LLM step when over `compaction_threshold` |
 
 **Prevention:** Do not drop latest-user cache breakpoint; do not reintroduce sequential-only tool loops or full tool dump as default.
