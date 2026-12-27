@@ -141,16 +141,17 @@ impl Agent {
         )
     }
 
-    /// Above how many tokens old tool results are shrunk before a step: half
-    /// of what the conversation may grow to, which is the compaction
+    /// Above how many tokens old tool results are shrunk before a step: three
+    /// quarters of what the conversation may grow to, which is the compaction
     /// threshold or the model's window, whichever is smaller.
     pub(crate) fn shrink_threshold_for(&self, provider: &str, model: &str) -> usize {
         let window =
             usize::try_from(self.context_window_for(provider, model)).unwrap_or(usize::MAX);
-        match self.compaction_threshold_for(provider, model) {
-            0 => window / 2,
-            threshold => threshold.min(window) / 2,
-        }
+        let room = match self.compaction_threshold_for(provider, model) {
+            0 => window,
+            threshold => threshold.min(window),
+        };
+        room.saturating_mul(3) / 4
     }
 
     /// The context window of `provider/model`: config, then the built-in

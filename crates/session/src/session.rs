@@ -18,7 +18,7 @@ pub const TOOL_RESULT_MAX_CHARS: usize = 32_768;
 /// Recent tool dumps stay at [`TOOL_RESULT_MAX_CHARS`] so the model can still
 /// use the last step's output; older steps shrink hard for TTFT.
 pub const TOOL_RESULT_PRUNE_CHARS: usize = 2_048;
-/// Harder shake when the session is still over ~¾ of the compact threshold.
+/// Harder shake when the session is still over ~⅞ of the compact threshold.
 pub const TOOL_RESULT_SHAKE_CHARS: usize = 512;
 /// What stays in the transcript when an old tool body is spilled to disk:
 /// this many chars, [`SPILL_TAIL_CHARS`] of them from the end, around a

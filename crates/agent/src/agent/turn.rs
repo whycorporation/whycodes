@@ -335,7 +335,7 @@ impl Agent {
             }
             let compaction_threshold = self.compaction_threshold_for(provider_name, model);
             if compaction_threshold > 0
-                && session.token_count_cached() > compaction_threshold.saturating_mul(3) / 4
+                && session.token_count_cached() > compaction_threshold.saturating_mul(7) / 8
             {
                 let shaken = session.shake_old_tool_results();
                 if shaken > 0 {
