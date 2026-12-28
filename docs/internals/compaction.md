@@ -37,10 +37,10 @@ spill_old_tool_results        all but last 4 tool msgs > 2_048 chars: full body 
                               read <path>]"                        (SPILL_HEAD_CHARS, SPILL_MARK)
 prune_old_tool_results        all but last 4 tool msgs <= 2_048  (TOOL_RESULT_PRUNE_CHARS)
 shake_old_tool_results        all but last 4 tool msgs <= 512    (TOOL_RESULT_SHAKE_CHARS)
-                              only when tokens > 3/4 * compaction_threshold
+                              only when tokens > 7/8 * compaction_threshold
 ```
 
-In the main loop, spill and prune wait until the conversation passes half of
+In the main loop, spill and prune wait until the conversation passes 3/4 of
 the compaction threshold or of the model's window, whichever is smaller
 (`Agent::shrink_threshold_for`). Below that the results stay whole: a model
 that lost a file it read a few steps ago reads it again. Subagents never
