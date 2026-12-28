@@ -626,7 +626,7 @@ fn compaction_threshold_for_uses_the_configured_window() {
 }
 
 #[test]
-fn shrink_threshold_is_half_of_the_threshold_or_the_window() {
+fn shrink_threshold_is_three_quarters_of_the_threshold_or_the_window() {
     let mut agent = Agent::new(info());
     let mut cfg = whycodes_config::Config::default();
     cfg.models
@@ -634,12 +634,12 @@ fn shrink_threshold_is_half_of_the_threshold_or_the_window() {
     cfg.models
         .insert("large".into(), model_cfg("custom", "large", 1_000_000));
     agent.apply_config(&cfg);
-    assert_eq!(agent.shrink_threshold_for("custom", "large"), 75_000);
+    assert_eq!(agent.shrink_threshold_for("custom", "large"), 112_500);
     // A window below the compaction threshold fills first.
-    assert_eq!(agent.shrink_threshold_for("custom", "small"), 16_000);
+    assert_eq!(agent.shrink_threshold_for("custom", "small"), 24_000);
     // Auto-compaction off: only the window counts.
     agent.compaction_threshold = 0;
-    assert_eq!(agent.shrink_threshold_for("custom", "large"), 500_000);
+    assert_eq!(agent.shrink_threshold_for("custom", "large"), 750_000);
 }
 
 #[tokio::test]

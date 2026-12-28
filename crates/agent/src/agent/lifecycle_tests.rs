@@ -478,8 +478,8 @@ async fn old_tool_outputs_are_spilled_to_scratch_once_the_context_fills() {
     let whole = session.messages[1].content.as_text().unwrap();
     assert!(whole.starts_with("log 0\n") && whole.len() > 20_000);
 
-    // The same conversation past half of a smaller threshold.
-    agent.compaction_threshold = 50_000;
+    // The same conversation past three quarters of a smaller threshold.
+    agent.compaction_threshold = 36_000;
     session.add_user_message("and now?");
     agent
         .run_turn(&mut session, "script", MODEL, "k", Some(2))
