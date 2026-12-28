@@ -1531,6 +1531,33 @@ vary a lot: 13 of 17 pairs got cheaper, and the worst read 32% more, then 1%
 less in the second round. Run time fell 12% in the first round and 4% in the
 second, so no speed claim. The pass rate did not change.
 
+**Shrinking at three quarters instead of half (2026-12-28).** With the half-way
+rule, 28% of the tool output on the same tasks was still text the model read
+again after a shrink pass had cut it; only 3% repeated a result that was whole
+in the context. Spill and prune now wait for 3/4 of what the conversation may
+grow to (112k tokens by default), and the harder shake for 7/8. Same 11 tasks,
+model and limits as above, both builds side by side, every task twice: 22 pairs.
+
+| | At half | At 3/4 | Change |
+|---|---|---|---|
+| Tasks passed | 6 | 9 | +3 |
+| Tool output read again after a cut | 30% | 26% | |
+| Tool calls | 5,519 | 4,005 | −27% |
+| Steps | 2,748 | 2,256 | −18% |
+| Uncached input | 18.3M | 13.7M | −25% |
+| Cached input | 243.2M | 221.3M | −9% |
+| Cost of input, cache read at 0.1× | 42.6M | 35.9M | −16% |
+| Run time | 16.5 h | 14.7 h | −11% |
+
+Per task the input cost falls 16% (two standard errors: 3% to 28%), the
+uncached part 26% (15% to 37%) and run time 12% (6% to 19%); 15 of 22 pairs got
+cheaper. The gain is uneven: two tasks read more in both rounds. The first round
+alone (11 pairs, −15%) did not exclude zero, so the second was added. Without a
+cache discount the saving is 10% and not proven (−23% to +6%). The three extra
+passes are too few for a claim about the pass rate. Shrinking even later, at
+150k tokens, cost the same as 112k on six tasks: fewer uncached tokens, but a
+larger context to carry in every request.
+
 **Similar-line collapse (2026-11-24).** Request 6's failing test prints 4,000
 `test case_N ... ok` lines, and every later request carried them. Command
 output now keeps the first and last line of a run of eight or more lines that
