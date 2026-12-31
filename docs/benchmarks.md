@@ -1558,6 +1558,23 @@ passes are too few for a claim about the pass rate. Shrinking even later, at
 150k tokens, cost the same as 112k on six tasks: fewer uncached tokens, but a
 larger context to carry in every request.
 
+**No extra cut near the compaction threshold (2026-12-31).** From 7/8 of the
+threshold on, every step also cut old results from 2,048 to 512 characters.
+The pass had no batch rule, so it missed the cache on most steps up there, and
+the compaction it was meant to put off came anyway. Replaying 33 recorded runs
+of the same 11 tasks through the session code, once as single tasks and once
+joined to sessions of three tasks (cache read at 0.1×, same model behaviour,
+summary calls included):
+
+| Sessions that reached 7/8 | Input cost without the cut | Compactions |
+|---|---|---|
+| single tasks (5) | −7.0% (−8.7% to −4.9%) | 2 → 3 of all 33 |
+| three tasks in one session (10) | −5.4% (−13.0% to −1.9%) | 11 → 12 in nine sessions |
+
+All 15 got cheaper; shorter sessions never reached the cut. It was removed.
+This is a replay, not a live run: it does not show whether the model reads
+less again when these results stay longer.
+
 **Similar-line collapse (2026-11-24).** Request 6's failing test prints 4,000
 `test case_N ... ok` lines, and every later request carried them. Command
 output now keeps the first and last line of a run of eight or more lines that

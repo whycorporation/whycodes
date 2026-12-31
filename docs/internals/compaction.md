@@ -10,7 +10,7 @@ summary carrier]`; of a long turn only the last steps stay (§7). *Provider-nati
 Anthropic only, §4a) asks the provider to summarize the messages before the
 last real user prompt and replaces them with the signed block it returns.
 Cheaper measures run before both on every step: oversized tool results are
-capped, older ones are pruned, and under pressure "shaken".
+capped and older ones are pruned.
 Everything below is read from the code; unconfirmed details say "not verified".
 
 ## How it works
@@ -36,8 +36,6 @@ spill_old_tool_results        all but last 4 tool msgs > 2_048 chars: full body 
                               message keeps 400 chars + "[N more chars; full output saved:
                               read <path>]"                        (SPILL_HEAD_CHARS, SPILL_MARK)
 prune_old_tool_results        all but last 4 tool msgs <= 2_048  (TOOL_RESULT_PRUNE_CHARS)
-shake_old_tool_results        all but last 4 tool msgs <= 512    (TOOL_RESULT_SHAKE_CHARS)
-                              only when tokens > 7/8 * compaction_threshold
 ```
 
 In the main loop, spill and prune wait until the conversation passes 3/4 of
@@ -58,12 +56,12 @@ the tool messages after the latest assistant message answer its calls and
 go out with the next request (`shrinkable_tool_indices`). Counting messages
 alone cut the first reads of a six-read batch before the model saw them.
 
-The spill runs before prune and shake, so a long old output is not cut in
+The spill runs before prune, so a long old output is not cut in
 place and lost: the model can `read` the artifact instead of re-running the
 tool. The store lives in the agent (`crates/agent/src/agent/spill.rs`); the
 session only receives a `store(id, body) -> Option<pointer>` callback and
 keeps the body when the store declines (unwritable scratch dir). A spilled
-body is under the shake cap and carries `SPILL_MARK`, so later passes leave
+body is under the prune cap and carries `SPILL_MARK`, so later passes leave
 it alone.
 
 `turn.rs:212-221`; constants and bodies in `crates/session/src/session.rs:15-25`,
@@ -285,7 +283,7 @@ production call site uses them (only `session.rs` tests).
   `Database::replace_transcript` in `crates/storage/src/db.rs`). After any compaction the database holds
   only the compacted list.
 - **Branches** (`/branch`, `/tree`): `Session::messages` is the active path
-  and the only list compaction, spill, prune/shake and undo touch. Other paths
+  and the only list compaction, spill, prune and undo touch. Other paths
   live in `Session::branches` as full root-to-leaf copies, saved in the
   `session_branches` / `branch_messages` tables in the same transaction as
   `messages` (`Database::replace_transcript`), so a compaction never rewrites
@@ -332,7 +330,7 @@ Stated as absences, not plans:
 
 | knob | where | effect |
 |---|---|---|
-| `compaction_threshold` (default 150 000) | `[session]` config, `crates/config/src/types.rs:1331-1332`, `1544-1546` | autocompact when heuristic tokens exceed it; `0` disables autocompact and the shake (`turn.rs:214`, `222`) |
+| `compaction_threshold` (default 150 000) | `[session]` config, `crates/config/src/types.rs:1331-1332`, `1544-1546` | autocompact when heuristic tokens exceed it; `0` disables autocompact |
 | `compaction_buffer_percent` (unset) | `[session]` config | lowers the threshold to `window × (100 − p) / 100` when that is smaller (`Agent::compaction_threshold_for`, `compact.rs`); the window comes from the model's `context_window`, the built-in catalog, then `max_context_tokens`; the live `/v1/models` window is not consulted |
 | `compaction_llm` (`"auto"` default; `off`/`false`/`0`/`none`/`local`) | `[session]`, `types.rs:1394-1398`; parsed in `crates/agent/src/agent/mod.rs:614-621` | `off` keeps the local stub only (and disables native compaction) |
 | `compaction_method` (`"local"` default; `"auto"`), env `WHYCODES_COMPACTION_METHOD` | `[session]`, `crates/config/src/types.rs`; parsed in `Agent::apply_config` | `auto` tries provider-native compaction first (§4a) |
@@ -349,13 +347,13 @@ the 48 000-char transcript cap, or the 3-pass breaker.
 - `crates/llm/src/providers/anthropic.rs` — `compaction_body`, `compact`, block replay and the compaction beta.
 - `crates/llm/src/capabilities.rs` — `ModelCapabilities::compaction`, `ANTHROPIC_COMPACTION_MODELS`.
 - `crates/core/src/types.rs` — `ContentBlock::Compaction`.
-- `crates/agent/src/agent/turn.rs` — per-step caps/shake, autocompact + breaker (`212-268`), overflow compact-and-retry (`363-379`, `472-494`, `597-619`).
+- `crates/agent/src/agent/turn.rs` — per-step caps, autocompact + breaker (`212-268`), overflow compact-and-retry (`363-379`, `472-494`, `597-619`).
 - `crates/agent/src/agent/mod.rs` — `MAX_CONSECUTIVE_COMPACT_FAILURES`, `compaction_threshold` / `compaction_llm` from config.
 - `crates/agent/src/agent/lifecycle.rs` — `run_pre_compact_hooks`.
-- `crates/session/src/session.rs` — caps, prune, shake, `transcript_for_full_summary`, `local_full_replace_summary`, `apply_full_replace`, `CompactOutcome`, carrier formatting, `save_to_db`.
+- `crates/session/src/session.rs` — caps, prune, `transcript_for_full_summary`, `local_full_replace_summary`, `apply_full_replace`, `CompactOutcome`, carrier formatting, `save_to_db`.
 - `crates/llm/src/error_class.rs` — `looks_context_overflow` (`295-305`) decides what counts as overflow.
 - `crates/tui/src/run/mod.rs`, `crates/tui/src/run/slash.rs`, `crates/cli/src/cmd/run.rs` — manual trigger and UI refresh.
-- `crates/agent/src/agent/turn_tests.rs` — `auto_compact_pauses_after_failures`, `mid_stream_context_overflow_compacts_and_retries`, `overflow_fail_open_retries_then_succeeds`, `shake_and_compact_reset_with_tool_dumps`.
+- `crates/agent/src/agent/turn_tests.rs` — `auto_compact_pauses_after_failures`, `mid_stream_context_overflow_compacts_and_retries`, `overflow_fail_open_retries_then_succeeds`, `compact_reset_with_tool_dumps`.
 
 ## Known limitations / not enforced
 
