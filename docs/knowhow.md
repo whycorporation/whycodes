@@ -3568,3 +3568,31 @@ Follow-up 2026-09-13: `RUNNER_TEMP` + `rm -rf` also threw away instrumented rlib
 **Fix:** When the process is `bwrap`, `kill_pid_group` also kills the groups its children lead, read from `/proc` before the first signal. `--unshare-pid` would do the same, but it also ends a server left running with `&` as soon as its command finishes. The timeout message now says that processes started with `&` were stopped too: that is intended on every platform.
 
 **Prevention:** A wrapper that starts a new session hides its children from a group kill. Tests: `run_timeout_kills_the_session_bwrap_started` (a stand-in, no bubblewrap needed), `run_timeout_kills_background_processes_under_real_bwrap`.
+
+## Auto-compact never shrank a session with one long turn
+
+**Date:** 2026-12-31 · **Area:** `crates/session` `session.rs` `turn_cut`, `crates/agent` `compact.rs`
+
+**Symptom:** In a long one-request run the status showed `Compacting context…` on three steps in a row and then `Auto-compact paused after 3 passes (~152k tok still over threshold)`. The context kept growing to 166–202k tokens. A model with a 200k window would have refused the next request, and the overflow retry runs the same compaction, so the turn would have ended with the provider error.
+
+**JSONL / crash:** none.
+
+**Root cause:** Compaction cut at the last user message and kept everything after it. With one request at the start, that is the whole session. All ten recorded benchmark runs that reached the threshold were of this kind and none of them shrank.
+
+**Fix:** A current turn over 40,000 tokens is cut between two of its steps; the request, the last 20,000 tokens of steps and a summary stay. The summary reads every step with its call arguments, clipped to fit; the old transcript stopped at its first 48,000 characters and left out the latest work.
+
+**Prevention:** Test compaction with a session that has a single user message. Tests: `a_long_turn_is_cut_between_its_steps`, `a_single_long_turn_is_compacted`.
+
+## The compaction summary came back empty from a thinking model
+
+**Date:** 2026-12-31 · **Area:** `crates/agent` `compact.rs` `summarize_with_model`
+
+**Symptom:** `kept the context: no model summary available` on up to ten steps in a row, about a minute each, with no error in the log.
+
+**JSONL / crash:** none.
+
+**Root cause:** The call sent `max_tokens: 4096`, which counts thinking too. A model that thought past it returned HTTP 200 with no text (15 of 27 summaries in ten benchmark runs). An empty answer was not a failure, so no cooldown started and the next step asked again.
+
+**Fix:** The call sends no `max_tokens`, like a step; its 120 s deadline bounds it. Seven of seven repeated calls then returned a whole summary, none of four with the cap. An answer without text now starts the cooldown and is logged with its stop reason.
+
+**Prevention:** Do not cap the output of a side call whose model may think, unless losing the answer is fine. Test: `llm_compact_non_text_complete_falls_back_local`.

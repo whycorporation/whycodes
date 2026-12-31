@@ -345,8 +345,15 @@ impl Agent {
             if compaction_threshold > 0 && !compact_paused {
                 let before = session.token_count_cached();
                 if before > compaction_threshold {
-                    emit(&events, TurnEvent::Status("Compacting context…".into()));
+                    let waits =
+                        self.waits_for_summary(session, before, provider_name, model, &api_key);
+                    if !waits {
+                        emit(&events, TurnEvent::Status("Compacting context…".into()));
+                    }
                     let compact = async {
+                        if waits {
+                            return super::compact::AutoCompact::Kept { tokens: before };
+                        }
                         match self.take_speculative_summary(session).await {
                             Some(summary) => {
                                 tracing::info!(

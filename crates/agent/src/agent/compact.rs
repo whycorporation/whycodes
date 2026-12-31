@@ -99,21 +99,27 @@ fn native_compaction_block(resp: LlmResponse) -> Option<ContentBlock> {
     }
 }
 
-/// Transport for summary calls: bounded, with a short retry policy.
+/// Wall-clock limit of one summary call, retries included.
+const SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Transport for summary calls: bounded by [`SUMMARY_TIMEOUT`], with a short
+/// retry policy. Within that limit a busy provider is waited out for as long
+/// as a step would wait (`rate_limit_wait`): the step after a failed summary
+/// goes to the same provider, only with the whole context.
 fn summary_transport(
     redactor: Option<Arc<whycodes_llm::Redactor>>,
-    timeout: std::time::Duration,
+    rate_limit_wait: Duration,
 ) -> whycodes_llm::LlmTransport {
     whycodes_llm::LlmTransport {
         redactor,
-        complete_timeout: Some(timeout),
+        complete_timeout: Some(SUMMARY_TIMEOUT),
         retry: whycodes_llm::RetryPolicy {
             max_retries: 2,
             initial_backoff: std::time::Duration::from_millis(200),
             max_backoff: std::time::Duration::from_secs(3),
             max_elapsed: std::time::Duration::from_secs(90),
             full_jitter: true,
-            rate_limit_wait: std::time::Duration::ZERO,
+            rate_limit_wait,
         },
     }
 }
@@ -241,7 +247,9 @@ pub(crate) struct SpeculativeSummary {
 impl Agent {
     /// Start summarizing the prefix in the background. Returns whether a job
     /// was started: not when compaction is local-only, when a job for this
-    /// prefix already exists, or when there is no prefix.
+    /// prefix already exists, when there is no prefix, or when the cut lies
+    /// inside the running turn (it moves with every step, so the summary
+    /// would be stale by the time it is needed).
     pub(crate) fn maybe_spawn_speculative_summary(
         &self,
         session: &Session,
@@ -257,6 +265,7 @@ impl Agent {
             || api_key.is_empty()
             || cooling_down(&self.summary_failed_at)
             || self.native_compaction_enabled(provider_name, model, api_key)
+            || session.turn_cut().is_some()
         {
             return false;
         }
@@ -276,6 +285,7 @@ impl Agent {
         let registry = Arc::clone(&self.provider_registry);
         let redactor = self.secrets.clone();
         let failed_at = Arc::clone(&self.summary_failed_at);
+        let rate_limit_wait = self.rate_limit_wait;
         let provider_name = provider_name.to_string();
         let model = model.to_string();
         let api_key = api_key.to_string();
@@ -289,6 +299,7 @@ impl Agent {
                 &model,
                 &api_key,
                 None,
+                rate_limit_wait,
             )
             .await
         });
@@ -395,8 +406,7 @@ impl Agent {
             self.reasoning_effort.as_deref(),
         );
         let instructions = native_compact_instructions(user_context);
-        let transport =
-            summary_transport(self.secrets.clone(), std::time::Duration::from_secs(120));
+        let transport = summary_transport(self.secrets.clone(), self.rate_limit_wait);
         let block = match transport
             .compact(provider, &request, api_key, model, &instructions)
             .await
@@ -411,8 +421,8 @@ impl Agent {
     }
 
     /// Full-replace compact: summarize the whole conversation,
-    /// keep the last real user query + current-turn tail, replace the rest
-    /// with a continuation carrier.
+    /// keep the last real user query + current-turn tail (its last steps when
+    /// the turn is long), replace the rest with a continuation carrier.
     ///
     /// Manual `/compact [context]` always runs this (no token threshold).
     /// Auto-compact uses the same path when over `compaction_threshold`.
@@ -454,6 +464,26 @@ impl Agent {
         .await
     }
 
+    /// Whether a pass now would only end in [`AutoCompact::Kept`]: a summary
+    /// is wanted, the last one failed less than [`SUMMARY_COOLDOWN`] ago, none
+    /// was prepared, and `tokens` still fit. Asked before each pass, because a
+    /// pass runs the `pre_compact` hooks and rewrites old results first.
+    pub(crate) fn waits_for_summary(
+        &self,
+        session: &Session,
+        tokens: usize,
+        provider_name: &str,
+        model: &str,
+        api_key: &str,
+    ) -> bool {
+        self.compaction_llm
+            && !api_key.is_empty()
+            && cooling_down(&self.summary_failed_at)
+            && session.compaction_prefix_end().is_some_and(|end| end > 0)
+            && super::recover_lock(&self.speculative_summary).is_none()
+            && tokens <= self.keep_original_limit(provider_name, model)
+    }
+
     async fn compact_or_keep(
         &self,
         session: &mut Session,
@@ -480,8 +510,8 @@ impl Agent {
         }
 
         let transcript = session.transcript_for_full_summary(0);
-        // Nothing before the last user turn: the cut keeps every message, so
-        // a model call could not shrink anything.
+        // Nothing before the cut: it keeps every message, so a model call
+        // could not shrink anything.
         let model_can_help = self.compaction_llm
             && !api_key.is_empty()
             && !transcript.trim().is_empty()
@@ -496,6 +526,7 @@ impl Agent {
                 model,
                 api_key,
                 user_context,
+                self.rate_limit_wait,
             )
             .await
             .filter(|s| !s.trim().is_empty())
@@ -528,6 +559,7 @@ async fn summarize_with_model(
     model: &str,
     api_key: &str,
     user_context: Option<&str>,
+    rate_limit_wait: Duration,
 ) -> Option<String> {
     {
         if transcript.trim().is_empty() {
@@ -548,7 +580,9 @@ async fn summarize_with_model(
                 created_at: None,
             }]),
             tools: std::sync::Arc::from([]),
-            max_tokens: Some(4_096),
+            // As a step sends it: a cap would count thinking too, and a model
+            // that thinks past it returns no text. The deadline bounds the call.
+            max_tokens: None,
             temperature: Some(0.2),
             top_p: None,
             top_k: None,
@@ -556,7 +590,7 @@ async fn summarize_with_model(
             thinking: whycodes_llm::ThinkingConfig::side_call_thinking(provider_name, model),
             use_prompt_cache: false,
         };
-        let transport = summary_transport(redactor, Duration::from_secs(60));
+        let transport = summary_transport(redactor, rate_limit_wait);
         match transport.complete(provider, &request, api_key, model).await {
             Ok(resp) => {
                 let text = resp
@@ -570,7 +604,15 @@ async fn summarize_with_model(
                     .join("\n")
                     .trim()
                     .to_string();
-                if text.is_empty() { None } else { Some(text) }
+                if text.is_empty() {
+                    tracing::warn!(
+                        stop_reason = ?resp.stop_reason,
+                        "LLM compact summary came back without text"
+                    );
+                    *super::recover_lock(failed_at) = Some(Instant::now());
+                    return None;
+                }
+                Some(text)
             }
             Err(e) => {
                 tracing::warn!(error = %e, "LLM compact summary failed");
