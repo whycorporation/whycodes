@@ -107,7 +107,9 @@ the turn shows `Status("No summary available yet; keeping the full context
 before, and the context-overflow retry still runs `compact_session`.
 Manual `/compact` always compacts. Native compaction (§4a) is also skipped
 while the cooldown runs, so a failing provider is not asked again every
-step.
+step. During the cooldown the step does not start a pass at all when it could
+only end in `Kept` (`Agent::waits_for_summary`): a pass runs the
+`pre_compact` hooks and rewrites old results before it gets that far.
 
 **Speculative summary.** When the step is under the threshold but at or
 above `SPECULATIVE_LEAD_PERCENT` (85%) of it, compaction uses the model and
@@ -212,8 +214,10 @@ text into its transcript.
 `compact.rs:99-164`. One user message built by `build_compact_summary_prompt`
 (`compact.rs:9-59`): no system prompt, no tools, `max_tokens 4096`,
 `temperature 0.2`, `use_prompt_cache false`, through
-`LlmTransport::complete` with a 60 s timeout and a 2-retry policy
-(200 ms base, 3 s cap, 90 s elapsed cap). It uses the *session* provider and
+`LlmTransport::complete` with a 120 s limit on the whole call
+(`SUMMARY_TIMEOUT`) and a 2-retry policy (200 ms base, 3 s cap, 90 s elapsed
+cap). Within that limit a busy provider (429, 5xx) is waited out for up to
+`[session] rate_limit_wait_secs`, like a step. It uses the *session* provider and
 model passed by the caller (the fallback model if one is active in that turn,
 `turn.rs:372`).
 
