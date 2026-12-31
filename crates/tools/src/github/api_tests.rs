@@ -33,6 +33,8 @@ fn invalid_header_token_is_rejected() {
 
 #[test]
 fn api_url_preserves_the_requested_path() {
+    // Other tests point WHYCODES_GITHUB_API_BASE at a local server.
+    let _g = crate::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(
         api_url("repos/whycodes/whycodes/issues?state=open"),
         "https://api.github.com/repos/whycodes/whycodes/issues?state=open"
