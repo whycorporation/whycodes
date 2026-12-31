@@ -18,12 +18,9 @@ pub const TOOL_RESULT_MAX_CHARS: usize = 32_768;
 /// Recent tool dumps stay at [`TOOL_RESULT_MAX_CHARS`] so the model can still
 /// use the last step's output; older steps shrink hard for TTFT.
 pub const TOOL_RESULT_PRUNE_CHARS: usize = 2_048;
-/// Harder shake when the session is still over ~⅞ of the compact threshold.
-pub const TOOL_RESULT_SHAKE_CHARS: usize = 512;
 /// What stays in the transcript when an old tool body is spilled to disk:
 /// this many chars, [`SPILL_TAIL_CHARS`] of them from the end, around a
-/// pointer line. Under the shake cap, so neither prune nor shake cuts the
-/// pointer away.
+/// pointer line. Under the prune cap, so prune does not cut the pointer away.
 pub const SPILL_KEEP_CHARS: usize = 400;
 /// The part of [`SPILL_KEEP_CHARS`] taken from the end of the body: a build
 /// or test run ends with its error and exit code; a head alone shows only
@@ -1412,7 +1409,7 @@ impl Session {
 
     /// Like [`token_count`] but refreshes the running cache when stale.
     ///
-    /// Prefer this on mutating paths (agent loop) so a prune/shake that
+    /// Prefer this on mutating paths (agent loop) so a prune that
     /// rebuilt the cache stays O(1) for the rest of the step.
     pub fn token_count_cached(&mut self) -> usize {
         self.token_cache.ensure(&self.system_prompt, &self.messages);
@@ -1484,7 +1481,7 @@ impl Session {
     ///
     /// When already under budget after tool caps, the message list is not
     /// reshuffled (avoids churn on `/compact` for small sessions).
-    /// Tool messages old enough to prune, shake or spill: all but the last
+    /// Tool messages old enough to prune or spill: all but the last
     /// [`PRUNE_KEEP_RECENT_TOOLS`], and never one the model has not seen.
     /// Results after the latest assistant message answer its calls and go
     /// out with the next request; counting messages instead of steps cut the
@@ -1576,49 +1573,6 @@ impl Session {
                         {
                             let before = text.len();
                             *text = cap_tool_text_to(std::mem::take(text), TOOL_RESULT_PRUNE_CHARS);
-                            if text.len() != before {
-                                n += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if n > 0 {
-            self.rebuild_token_cache();
-            self.touch();
-        }
-        n
-    }
-
-    /// Shrink older tool results to [`TOOL_RESULT_SHAKE_CHARS`] when prune was
-    /// not enough to relieve context pressure.
-    pub fn shake_old_tool_results(&mut self) -> usize {
-        let old = self.shrinkable_tool_indices();
-        if old.is_empty() {
-            return 0;
-        }
-        let prune_set: std::collections::HashSet<usize> = old.into_iter().collect();
-        let mut n = 0;
-        for (i, msg) in self.messages.iter_mut().enumerate() {
-            if !prune_set.contains(&i) {
-                continue;
-            }
-            match &mut msg.content {
-                MessageContent::Text(t) => {
-                    let before = t.len();
-                    *t = cap_tool_text_to(std::mem::take(t), TOOL_RESULT_SHAKE_CHARS);
-                    if t.len() != before {
-                        n += 1;
-                    }
-                }
-                MessageContent::Blocks(blocks) => {
-                    for block in blocks.iter_mut() {
-                        if let ContentBlock::Text { text }
-                        | ContentBlock::ToolResult { content: text, .. } = block
-                        {
-                            let before = text.len();
-                            *text = cap_tool_text_to(std::mem::take(text), TOOL_RESULT_SHAKE_CHARS);
                             if text.len() != before {
                                 n += 1;
                             }
@@ -3643,7 +3597,6 @@ mod tests {
         let mut store = |id: &str, _body: &str| Some(format!("{id}.txt"));
         assert_eq!(session.spill_old_tool_results(&mut store), 0);
         assert_eq!(session.prune_old_tool_results(), 0);
-        assert_eq!(session.shake_old_tool_results(), 0);
         // Once it answered, all but the last four may shrink.
         session.add_assistant_message(vec![ContentBlock::Text {
             text: "read them".into(),
@@ -3724,54 +3677,6 @@ mod tests {
         assert_eq!(session.token_count(), warm);
         assert_eq!(session.token_count_cached(), warm);
         assert!(session.token_cache.valid);
-    }
-
-    #[test]
-    fn shake_old_tool_results_cuts_harder_than_prune() {
-        let mut session = Session::new(test_project_path(), test_system_prompt());
-        session.add_user_message("start");
-        for i in 0..6 {
-            session.add_tool_results(vec![whycodes_core::types::ToolResult {
-                tool_call_id: format!("t{i}"),
-                content: "z".repeat(10_000),
-                is_error: false,
-            }]);
-        }
-        // The model has seen these results (its next reply came after).
-        session.add_assistant_message(vec![ContentBlock::Text {
-            text: "seen".into(),
-        }]);
-        let shaken = session.shake_old_tool_results();
-        assert!(shaken > 0);
-        let old = session.messages[1].content.as_text().unwrap();
-        // Cap plus the `[N chars truncated]` notice.
-        let old_chars = old.chars().count();
-        assert!(old_chars <= TOOL_RESULT_SHAKE_CHARS + 80, "{old_chars}");
-        assert!(old.contains("truncated"));
-        let last = session
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == Role::Tool)
-            .unwrap()
-            .content
-            .as_text()
-            .unwrap();
-        assert!(
-            last.chars().count() > TOOL_RESULT_SHAKE_CHARS,
-            "recent kept larger than shake cap"
-        );
-        let mut small = Session::new(test_project_path(), test_system_prompt());
-        small.add_tool_results(vec![whycodes_core::types::ToolResult {
-            tool_call_id: "a".into(),
-            content: "tiny".into(),
-            is_error: false,
-        }]);
-        // The model has seen these results (its next reply came after).
-        small.add_assistant_message(vec![ContentBlock::Text {
-            text: "seen".into(),
-        }]);
-        assert_eq!(small.shake_old_tool_results(), 0);
     }
 
     #[test]
@@ -4496,7 +4401,7 @@ mod tests {
     }
 
     #[test]
-    fn truncate_and_shake_cover_tool_text_and_block_mutations() {
+    fn truncate_and_prune_cover_tool_text_and_block_mutations() {
         let huge = "x".repeat(TOOL_RESULT_MAX_CHARS + 50);
         let mut truncating = Session::new(test_project_path(), String::new());
         truncating.set_messages(vec![Message {
@@ -4515,9 +4420,9 @@ mod tests {
                 .contains("chars truncated")
         );
 
-        let mut shaking = Session::new(test_project_path(), String::new());
+        let mut pruning = Session::new(test_project_path(), String::new());
         for i in 0..5 {
-            shaking.messages.push(Message {
+            pruning.messages.push(Message {
                 role: Role::Tool,
                 content: if i == 0 {
                     MessageContent::Blocks(vec![
@@ -4542,13 +4447,13 @@ mod tests {
             });
         }
         // The model has seen these results (its next reply came after).
-        shaking.add_assistant_message(vec![ContentBlock::Text {
+        pruning.add_assistant_message(vec![ContentBlock::Text {
             text: "seen".into(),
         }]);
-        assert_eq!(shaking.shake_old_tool_results(), 2);
-        assert_eq!(shaking.shake_old_tool_results(), 0);
+        assert_eq!(pruning.prune_old_tool_results(), 2);
+        assert_eq!(pruning.prune_old_tool_results(), 0);
         assert!(matches!(
-            &shaking.messages[0].content,
+            &pruning.messages[0].content,
             MessageContent::Blocks(blocks)
                 if blocks.iter().all(|block| match block {
                     ContentBlock::Text { text }
@@ -4985,7 +4890,7 @@ mod tests {
             spilled.contains(&format!("[{omitted} more chars; ")),
             "{spilled}"
         );
-        assert!(spilled.chars().count() < TOOL_RESULT_SHAKE_CHARS);
+        assert!(spilled.chars().count() < TOOL_RESULT_PRUNE_CHARS / 4);
 
         // No line break near the end: the tail is cut mid-line.
         let flat = "y".repeat(3_000);
@@ -5068,7 +4973,7 @@ mod tests {
             ),
             "{first}"
         );
-        assert!(first.chars().count() < TOOL_RESULT_SHAKE_CHARS);
+        assert!(first.chars().count() < TOOL_RESULT_PRUNE_CHARS / 4);
         // The recent four are untouched.
         let last = session
             .messages
@@ -5092,11 +4997,6 @@ mod tests {
             session.prune_old_tool_results(),
             0,
             "spilled bodies are under the prune cap"
-        );
-        assert_eq!(
-            session.shake_old_tool_results(),
-            0,
-            "and under the shake cap"
         );
 
         // A store that declines leaves the body as it was.
