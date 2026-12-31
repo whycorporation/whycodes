@@ -1,12 +1,12 @@
 # Context compaction
 
-> Status: Implemented · Updated: 2026-10-17
+> Status: Implemented · Updated: 2026-12-31
 
 Compaction is how a session keeps fitting into the model's context window.
 There are two methods. *Full-replace* (the default) summarizes the whole
 transcript (by the session model when possible, by a local stub otherwise)
 and rebuilds the message list as `[last real user prompt, its tail,
-summary carrier]`. *Provider-native* (opt-in, `compaction_method = "auto"`,
+summary carrier]`; of a long turn only the last steps stay (§7). *Provider-native* (opt-in, `compaction_method = "auto"`,
 Anthropic only, §4a) asks the provider to summarize the messages before the
 last real user prompt and replaces them with the signed block it returns.
 Cheaper measures run before both on every step: oversized tool results are
@@ -147,7 +147,12 @@ provider directly.
 4. `transcript = session.transcript_for_full_summary(0)` — the *whole*
    message list rendered as `Role: body` lines, capped at 48 000 chars
    (`FULL_TRANSCRIPT_MAX_CHARS`, `session.rs:38`, `1257-1265`, `513-545`).
-   Tool-use blocks contribute only the tool name.
+   Tool-use blocks contribute only the tool name. When the current turn is
+   cut (§7) the transcript is `steps_transcript` instead: call arguments
+   included, up to 160 000 chars (`TURN_TRANSCRIPT_MAX_CHARS`), with calls,
+   results and thoughts clipped in the middle to the largest cap at which
+   every step fits. The plain form stops at its cap and would lose the
+   latest steps.
 5. `model_can_help = compaction_llm && api_key non-empty && transcript
    non-empty && a prefix exists`. If so and no cooldown is running,
    `summarize_with_model`.
@@ -248,7 +253,14 @@ after:   [U_last (text only)] [tail…] [User: PREAMBLE + summary]
   (`last_real_user_index`, `session.rs:1267-1278`). It is re-created from
   `content.as_text()`: a blocks message (text + image) loses non-text blocks.
 - The tail after `U_last` is kept verbatim (including its tool results, after
-  the caps of §2).
+  the caps of §2) while it is at most 40 000 heuristic tokens.
+- A longer tail is cut between two steps (`Session::turn_cut`): it starts at
+  the earliest assistant message from which the rest is at most 20 000 tokens
+  (`KEEP_TURN_TOKENS`), or at the last one when that step alone is longer. The
+  cut is always an assistant message, so no result loses its call. The steps
+  before it are covered by the summary. Native compaction (§4a) is skipped
+  for such a turn, and no speculative summary is started, because the cut
+  moves with every step.
 - Everything before `U_last` is dropped; its transcript (≤ 12 000 chars) is
   returned in `CompactOutcome::dropped_transcript` for diagnostics.
 - The summary is appended as a **user** message at the end. With no tail this
@@ -387,8 +399,9 @@ the 48 000-char transcript cap, or the 3-pass breaker.
   replay the earlier summary text.
 - Overflow is retried at most once per user turn (`overflow_retries < 1`); a
   second overflow in the same turn surfaces the provider error.
-- A tail that is itself over the threshold cannot be reduced: full-replace
-  keeps it verbatim, which is what the 3-pass breaker is for.
+- The 3-pass breaker is for what the cut cannot reduce: a last step, a
+  prompt or a system prompt that is over the threshold on its own, or a
+  threshold under the 40 000 tokens a turn may keep.
 - The breaker emits a status once and then silently sends oversized requests
   for the rest of the turn.
 - The local stub carries goals, paths and tool names only; pending tasks and

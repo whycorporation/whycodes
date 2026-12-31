@@ -1290,7 +1290,9 @@ the model name on the prompt border — click it (or `/effort`) to pick.
 `ultrathink` in a prompt still raises that turn to `high` (`max` on GLM-5+).
 
 Context-window errors are classified separately from 429s: the same request is
-not retried; whycodes compacts once and retries the step. From 85% of the
+not retried; whycodes compacts once and retries the step. Compaction keeps your
+latest prompt and the work since then; when that work alone is long, its last
+steps stay and the earlier ones go into the summary. From 85% of the
 compaction threshold on, the summary of everything before your latest prompt
 is prepared in the background, so the compaction at the threshold applies it
 instead of waiting for a model call. With `[session] compaction_method =
