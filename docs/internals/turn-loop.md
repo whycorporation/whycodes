@@ -119,8 +119,7 @@ In order, at the top of the `loop`:
    `Exceeded maximum turns`.
 7. Tool-result hygiene on the session: `truncate_large_tool_results`; spill
    and `prune_old_tool_results` once the cached token count exceeds 3/4 of
-   what the conversation may grow to (`shrink_threshold_for`); and
-   `shake_old_tool_results` once it exceeds 7/8 of `compaction_threshold`.
+   what the conversation may grow to (`shrink_threshold_for`).
 8. Auto-compact: when `compaction_threshold > 0` and the session is over it,
    `compact_session` (`crates/agent/src/agent/compact.rs`; runs `pre_compact`
    hooks, LLM summary or local stub) runs before the request. Three
@@ -421,7 +420,7 @@ written back to the parent session.
 |---|---|---|
 | `max_turns` | CLI `run` / `generate` `-t` / `--max-turns`; `TurnOpts.max_turns` | Step cap; `None` in the TUI |
 | `time_limit` | CLI `generate --time-limit`; `Agent::set_time_limit` | Ends the turn after that long, dropping a running step; `time_limit::TimeNotes` tells the model what is left |
-| `[session] compaction_threshold` | config | Auto-compact above this estimate; `0` disables; 7/8 of it triggers `shake_old_tool_results` |
+| `[session] compaction_threshold` | config | Auto-compact above this estimate; `0` disables |
 | `[session] compaction_llm` | config | `off`/`false`/`0`/`none`/`local` → local stub instead of LLM summary |
 | `[session] tool_profile` | config | Tool schema set per step (`core` default); `tool_search` adds extras |
 | `[session] prompt_cache` | config | `none`/`off`/`false`/`0` disables provider cache markers |

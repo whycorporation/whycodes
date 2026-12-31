@@ -99,7 +99,7 @@ kind = classify(&e).kind
 ```
 
 `continue` re-enters the loop top: background completions and steering are
-drained again, caps/shake/autocompact run, and the request is rebuilt from the
+drained again, caps/autocompact run, and the request is rebuilt from the
 session (`turn.rs:180-277`). `turn_count` only increments once a stream has
 finished, so a retried step is still the same step. There is no sleep on
 these loop-level retries; the transport already slept.
