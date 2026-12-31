@@ -1572,8 +1572,10 @@ summary calls included):
 | three tasks in one session (10) | −5.4% (−13.0% to −1.9%) | 11 → 12 in nine sessions |
 
 All 15 got cheaper; shorter sessions never reached the cut. It was removed.
-This is a replay, not a live run: it does not show whether the model reads
-less again when these results stay longer.
+This is a replay with the model's behaviour held fixed. A live run of nine of
+the tasks, threshold at 60k, passed the same two tasks with and without the
+cut; the cost difference (−3%, two standard errors −17% to +14%) proves nothing
+by itself.
 
 **Similar-line collapse (2026-11-24).** Request 6's failing test prints 4,000
 `test case_N ... ok` lines, and every later request carried them. Command
