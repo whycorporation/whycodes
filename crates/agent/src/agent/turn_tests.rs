@@ -768,6 +768,64 @@ async fn auto_compact_pauses_after_failures() {
 }
 
 #[tokio::test]
+async fn a_single_long_turn_is_compacted() {
+    // The only user message comes first, so everything over the threshold
+    // belongs to the running turn.
+    let mut agent = batched([
+        vec![ScriptedStep::Text(
+            "<summary>ported the lexer</summary>".into(),
+        )],
+        vec![ScriptedStep::Text("finished".into())],
+    ]);
+    agent.compaction_threshold = 60_000;
+    let mut session = Session::new(std::path::PathBuf::from("/work/proj"), "test".into());
+    session.add_user_message("please port the parser");
+    for i in 0..70 {
+        session.add_assistant_message(vec![ContentBlock::Text {
+            text: format!("step {i} {}", "y".repeat(4_000)),
+        }]);
+        session.add_tool_results(vec![whycodes_core::types::ToolResult {
+            tool_call_id: format!("t{i}"),
+            content: format!("result {i}"),
+            is_error: false,
+        }]);
+    }
+    assert!(
+        !agent.maybe_spawn_speculative_summary(&session, "script", "m", "k"),
+        "the cut moves with every step"
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let out = agent
+        .run_turn_with_events(
+            &mut session,
+            TurnOpts {
+                provider_name: "script",
+                model: "long-turn-unique",
+                api_key: "k",
+                max_turns: Some(2),
+                events: Some(tx),
+                cancel: None,
+            },
+        )
+        .await
+        .expect("turn");
+    assert!(out.contains("finished"), "{out}");
+    let status = drain_status(&mut rx);
+    assert!(
+        status.iter().any(|s| s.starts_with("Compacted context")),
+        "{status:?}"
+    );
+    assert!(session.token_count_cached() < 25_000);
+    let has = |needle: &str| {
+        session
+            .messages
+            .iter()
+            .any(|m| m.content.as_text().is_some_and(|t| t.contains(needle)))
+    };
+    assert!(has("please port the parser") && has("ported the lexer"));
+}
+
+#[tokio::test]
 async fn cancel_before_llm_returns_cancelled() {
     let agent = scripted([ScriptedStep::Text("never".into())]);
     let mut session = session_user("please explain the retry loop");

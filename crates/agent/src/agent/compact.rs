@@ -241,7 +241,9 @@ pub(crate) struct SpeculativeSummary {
 impl Agent {
     /// Start summarizing the prefix in the background. Returns whether a job
     /// was started: not when compaction is local-only, when a job for this
-    /// prefix already exists, or when there is no prefix.
+    /// prefix already exists, when there is no prefix, or when the cut lies
+    /// inside the running turn (it moves with every step, so the summary
+    /// would be stale by the time it is needed).
     pub(crate) fn maybe_spawn_speculative_summary(
         &self,
         session: &Session,
@@ -257,6 +259,7 @@ impl Agent {
             || api_key.is_empty()
             || cooling_down(&self.summary_failed_at)
             || self.native_compaction_enabled(provider_name, model, api_key)
+            || session.turn_cut().is_some()
         {
             return false;
         }
@@ -411,8 +414,8 @@ impl Agent {
     }
 
     /// Full-replace compact: summarize the whole conversation,
-    /// keep the last real user query + current-turn tail, replace the rest
-    /// with a continuation carrier.
+    /// keep the last real user query + current-turn tail (its last steps when
+    /// the turn is long), replace the rest with a continuation carrier.
     ///
     /// Manual `/compact [context]` always runs this (no token threshold).
     /// Auto-compact uses the same path when over `compaction_threshold`.
@@ -480,8 +483,8 @@ impl Agent {
         }
 
         let transcript = session.transcript_for_full_summary(0);
-        // Nothing before the last user turn: the cut keeps every message, so
-        // a model call could not shrink anything.
+        // Nothing before the cut: it keeps every message, so a model call
+        // could not shrink anything.
         let model_can_help = self.compaction_llm
             && !api_key.is_empty()
             && !transcript.trim().is_empty()

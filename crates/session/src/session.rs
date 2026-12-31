@@ -54,6 +54,14 @@ const DROPPED_TRANSCRIPT_MAX_CHARS: usize = 12_000;
 /// Whole-session transcript cap for full-replace compact.
 const FULL_TRANSCRIPT_MAX_CHARS: usize = 48_000;
 
+/// How much of a long current turn compaction keeps, in heuristic tokens. A
+/// turn over twice this is cut between two of its steps
+/// ([`Session::turn_cut`]); a shorter one is kept whole.
+const KEEP_TURN_TOKENS: usize = 20_000;
+
+/// Cap of the transcript a summary of a cut turn is written from.
+const TURN_TRANSCRIPT_MAX_CHARS: usize = 160_000;
+
 /// Preamble prepended to the post-compact summary carrier (full-replace).
 pub const COMPACT_CONTINUATION_PREAMBLE: &str = "This session is being continued from a previous conversation that ran out of context. \
      The summary below covers the earlier portion of the conversation.";
@@ -688,6 +696,55 @@ fn messages_transcript(messages: &[Message], max_chars: usize) -> String {
         out.push_str(&piece);
     }
     out
+}
+
+/// `text` with its middle left out when it is over `cap` chars.
+fn clip_middle(text: &str, cap: usize) -> String {
+    let chars = text.chars().count();
+    if chars <= cap {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(cap / 2).collect();
+    let tail: String = text.chars().skip(chars - cap / 2).collect();
+    format!("{head}\n[…]\n{tail}")
+}
+
+/// [`messages_transcript`] for a long run of steps: call arguments are
+/// included, and calls, results and thoughts are clipped to the largest cap
+/// at which every step fits, so the latest work is not what falls off.
+fn steps_transcript(messages: &[Message], max_chars: usize) -> String {
+    let mut cap = 1_600;
+    loop {
+        let clipped: Vec<Message> = messages
+            .iter()
+            .map(|m| {
+                let mut m = m.clone();
+                if let MessageContent::Blocks(blocks) = &mut m.content {
+                    for block in blocks {
+                        let text = match block {
+                            ContentBlock::ToolUse { name, input, .. } => {
+                                format!("{name} {}", clip_middle(&input.to_string(), cap))
+                            }
+                            ContentBlock::ToolResult { content, .. } => clip_middle(content, cap),
+                            ContentBlock::Thinking { text, .. } => clip_middle(text, cap),
+                            _ => continue,
+                        };
+                        *block = ContentBlock::Text { text };
+                    }
+                } else if m.role == Role::Tool
+                    && let MessageContent::Text(t) = &mut m.content
+                {
+                    *t = clip_middle(t, cap);
+                }
+                m
+            })
+            .collect();
+        let out = messages_transcript(&clipped, max_chars.saturating_mul(2));
+        if out.len() <= max_chars || cap <= 100 {
+            return out;
+        }
+        cap /= 2;
+    }
 }
 
 /// A conversation session
@@ -1679,8 +1736,12 @@ impl Session {
         messages_transcript(&self.messages[..end], max_chars)
     }
 
-    /// Whole-session transcript for full-replace compact.
+    /// Whole-session transcript for full-replace compact. When the current
+    /// turn itself is cut, its steps are what the summary has to cover.
     pub fn transcript_for_full_summary(&self, max_chars: usize) -> String {
+        if max_chars == 0 && self.turn_cut().is_some() {
+            return steps_transcript(&self.messages, TURN_TRANSCRIPT_MAX_CHARS);
+        }
         let cap = if max_chars == 0 {
             FULL_TRANSCRIPT_MAX_CHARS
         } else {
@@ -1689,18 +1750,38 @@ impl Session {
         messages_transcript(&self.messages, cap)
     }
 
-    /// Where [`Self::apply_full_replace`] would cut now: the index of the
-    /// last real user turn, or `None` when there is none.
+    /// Where [`Self::apply_full_replace`] would cut now: inside the current
+    /// turn when that turn is long ([`Self::turn_cut`]), else the index of
+    /// the last real user turn, or `None` when there is none.
     pub fn compaction_prefix_end(&self) -> Option<usize> {
-        self.last_real_user_index()
+        self.turn_cut().or_else(|| self.last_real_user_index())
+    }
+
+    /// First message kept when the current turn alone is too long to keep:
+    /// the earliest assistant message from which the rest of the turn is at
+    /// most [`KEEP_TURN_TOKENS`], or the last one when even its step is
+    /// longer. An assistant message, so no result loses its call. `None`
+    /// while the turn is short enough to stay whole; without this cut a
+    /// session with one long turn could not be compacted at all.
+    pub fn turn_cut(&self) -> Option<usize> {
+        let first = self.last_real_user_index()? + 1;
+        let mut tokens = 0usize;
+        let mut cut = None;
+        for (i, m) in self.messages.iter().enumerate().skip(first).rev() {
+            tokens += message_tokens(m);
+            if m.role == Role::Assistant && (cut.is_none() || tokens <= KEEP_TURN_TOKENS) {
+                cut = Some(i);
+            }
+        }
+        cut.filter(|&i| i > first && tokens > KEEP_TURN_TOKENS * 2)
     }
 
     /// The messages a full-replace compaction would summarize (everything
-    /// before the last real user turn), rendered like
+    /// before [`Self::compaction_prefix_end`]), rendered like
     /// [`Self::transcript_for_full_summary`], with the index that bounds
-    /// them. `None` when nothing precedes that turn.
+    /// them. `None` when nothing precedes that cut.
     pub fn prefix_transcript_for_summary(&self) -> Option<(usize, String)> {
-        let end = self.last_real_user_index().filter(|&end| end > 0)?;
+        let end = self.compaction_prefix_end().filter(|&end| end > 0)?;
         Some((
             end,
             messages_transcript(&self.messages[..end], FULL_TRANSCRIPT_MAX_CHARS),
@@ -1723,7 +1804,7 @@ impl Session {
 
     /// Local stub used when the compact LLM is off or fails.
     pub fn local_full_replace_summary(&self) -> String {
-        let end = self.last_real_user_index().unwrap_or(self.messages.len());
+        let end = self.compaction_prefix_end().unwrap_or(self.messages.len());
         let slice = if end == 0 {
             &self.messages[..]
         } else {
@@ -1735,8 +1816,9 @@ impl Session {
     /// Replace history with last user query + recent tail + summary carrier.
     ///
     /// Full-replace: the model-visible conversation becomes
-    /// `[last_user?, recent…, continuation_summary]`. System prompt stays
-    /// on the session, not in `messages`.
+    /// `[last_user?, recent…, continuation_summary]`, where `recent` is the
+    /// current turn, or its last steps when it is long ([`Self::turn_cut`]).
+    /// System prompt stays on the session, not in `messages`.
     pub fn apply_full_replace(&mut self, summary: &str) -> CompactOutcome {
         let tokens_before = self.token_count_cached();
         let messages_before = self.messages.len();
@@ -1751,7 +1833,8 @@ impl Session {
         }
 
         let last_idx = self.last_real_user_index();
-        let prefix_end = last_idx.unwrap_or(self.messages.len());
+        let turn_cut = self.turn_cut();
+        let prefix_end = turn_cut.or(last_idx).unwrap_or(self.messages.len());
         let dropped_transcript =
             messages_transcript(&self.messages[..prefix_end], DROPPED_TRANSCRIPT_MAX_CHARS);
         let last_user_query =
@@ -1759,7 +1842,7 @@ impl Session {
         // An earlier pass's carrier is superseded by the one appended below.
         let recent: Vec<Message> = last_idx
             .map(|i| {
-                self.messages[i + 1..]
+                self.messages[turn_cut.unwrap_or(i + 1)..]
                     .iter()
                     .filter(|m| !is_carrier(m))
                     .cloned()
@@ -1817,8 +1900,13 @@ impl Session {
     /// is an assistant reply without a tool call: the summarized range must
     /// not end on an open call, and the first kept message (the user turn)
     /// must differ in role from the last summarized one, or the provider
-    /// merges them and kept thinking no longer matches.
+    /// merges them and kept thinking no longer matches. Also `None` when the
+    /// current turn has to be cut ([`Self::turn_cut`]): this cut would keep
+    /// all of it.
     pub fn native_compaction_prefix(&self) -> Option<(usize, Vec<Message>)> {
+        if self.turn_cut().is_some() {
+            return None;
+        }
         let end = self.last_real_user_index().filter(|&end| end > 0)?;
         let last = &self.messages[end - 1];
         let open_call = matches!(&last.content, MessageContent::Blocks(blocks)
@@ -2960,6 +3048,112 @@ mod tests {
         assert!(shown.starts_with("Conversation compacted"), "{shown}");
         assert!(!shown.contains("ran out of context"), "{shown}");
         assert!(shown.contains("fix login"), "{shown}");
+    }
+
+    /// One user request followed by `steps` steps of about 1,000 tokens.
+    fn long_turn(steps: usize) -> Session {
+        let mut session = Session::new(test_project_path(), test_system_prompt());
+        session.add_user_message("port the parser");
+        for i in 0..steps {
+            session.add_assistant_message(vec![
+                ContentBlock::Thinking {
+                    text: format!("thought {i}"),
+                    signature: None,
+                },
+                ContentBlock::ToolUse {
+                    id: format!("c{i}"),
+                    name: "bash".into(),
+                    input: serde_json::json!({"command": format!("run step-{i}")}),
+                },
+            ]);
+            session.add_tool_results(vec![whycodes_core::types::ToolResult {
+                tool_call_id: format!("c{i}"),
+                content: format!("result {i} {}", "x".repeat(4_000)),
+                is_error: false,
+            }]);
+        }
+        session
+    }
+
+    #[test]
+    fn a_long_turn_is_cut_between_its_steps() {
+        let mut session = long_turn(100);
+        let cut = session.turn_cut().expect("the turn is over the limit");
+        assert_eq!(session.compaction_prefix_end(), Some(cut));
+        assert_eq!(session.messages[cut].role, Role::Assistant);
+        assert!(session.native_compaction_prefix().is_none());
+        // The summary is written from every step, arguments included.
+        let transcript = session.transcript_for_full_summary(0);
+        assert!(transcript.len() <= TURN_TRANSCRIPT_MAX_CHARS);
+        for i in [0, 50, 99] {
+            assert!(transcript.contains(&format!("run step-{i}\"")), "{i}");
+            assert!(transcript.contains(&format!("result {i} ")), "{i}");
+        }
+
+        let before = session.token_count_cached();
+        let outcome = session.apply_full_replace("<summary>steps so far</summary>");
+        assert_eq!(outcome.tokens_before, before);
+        assert!(outcome.tokens_after < KEEP_TURN_TOKENS + 1_000);
+        assert_eq!(
+            session.messages[0].content.as_text(),
+            Some("port the parser")
+        );
+        assert_eq!(session.messages[1].role, Role::Assistant);
+        let last = session.messages.last().unwrap();
+        assert!(last.content.as_text().unwrap().contains("steps so far"));
+        // Every kept result still has its call.
+        assert!(crate::pairing::paired_messages(&session.messages).is_none());
+        // Short again: the next pass keeps the turn whole.
+        assert!(session.turn_cut().is_none());
+    }
+
+    #[test]
+    fn a_turn_is_kept_whole_until_it_is_long() {
+        assert!(long_turn(0).turn_cut().is_none());
+        assert!(long_turn(30).turn_cut().is_none());
+        // One step longer than what is kept: only that step stays.
+        let mut session = long_turn(30);
+        session.add_assistant_message(vec![ContentBlock::Text {
+            text: "y".repeat(100_000),
+        }]);
+        assert_eq!(session.turn_cut(), Some(session.messages.len() - 1));
+        // Nothing before the step to cut away.
+        let mut single = long_turn(0);
+        single.add_assistant_message(vec![ContentBlock::Text {
+            text: "y".repeat(400_000),
+        }]);
+        assert!(single.turn_cut().is_none());
+    }
+
+    #[test]
+    fn steps_transcript_clips_bodies_but_not_prose() {
+        let prose = "p".repeat(3_000);
+        let tool_text = Message {
+            role: Role::Tool,
+            content: MessageContent::Text(format!("first{}last", "t".repeat(9_000))),
+            tool_call_id: Some("c".into()),
+            name: None,
+            created_at: None,
+        };
+        let mut session = long_turn(1);
+        session.add_assistant_message(vec![ContentBlock::Text {
+            text: prose.clone(),
+        }]);
+        session.messages.push(tool_text);
+        session.add_user_message_blocks(vec![ContentBlock::ToolResult {
+            tool_use_id: "d".into(),
+            content: format!("block{}end", "b".repeat(9_000)),
+            is_error: None,
+        }]);
+        let out = steps_transcript(&session.messages, 100_000);
+        assert!(out.contains("block") && out.contains("end"));
+        assert!(out.contains(&prose));
+        assert!(out.contains("thought 0") && out.contains("first") && out.contains("last"));
+        let len = out.len();
+        assert!(out.contains("\n[…]\n") && len < 10_000, "{len}");
+        // Tighter budget, tighter clips; the floor ends the search.
+        assert!(steps_transcript(&session.messages, 5_000).len() <= 5_000);
+        assert!(steps_transcript(&session.messages, 100).len() < 400);
     }
 
     #[test]
