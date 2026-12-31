@@ -172,7 +172,7 @@ impl Session {
 }
 
 /// Stable identity of a message for matching turns across paths. Tool
-/// bodies are left out: prune / shake / spill rewrite them in place.
+/// bodies are left out: prune / spill rewrite them in place.
 fn fingerprint(m: &Message) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     std::mem::discriminant(&m.role).hash(&mut h);

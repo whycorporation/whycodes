@@ -316,7 +316,6 @@ impl Agent {
             }
 
             // Always shrink oversized / old tool dumps before prefill (cheap).
-            // When still hot, shake older tool bodies harder so overflow is less likely.
             // Full-replace compact when over the configured token threshold —
             // and only while the circuit breaker has not tripped.
             let _truncated = session.truncate_large_tool_results();
@@ -334,14 +333,6 @@ impl Agent {
                 tracing::debug!(spilled, pruned, "shrank old tool results");
             }
             let compaction_threshold = self.compaction_threshold_for(provider_name, model);
-            if compaction_threshold > 0
-                && session.token_count_cached() > compaction_threshold.saturating_mul(7) / 8
-            {
-                let shaken = session.shake_old_tool_results();
-                if shaken > 0 {
-                    tracing::debug!(shaken, "shook old tool results before LLM step");
-                }
-            }
             if compaction_threshold > 0 && !compact_paused {
                 let before = session.token_count_cached();
                 if before > compaction_threshold {
