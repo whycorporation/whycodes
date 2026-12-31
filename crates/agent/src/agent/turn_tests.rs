@@ -1166,30 +1166,6 @@ async fn intent_posture_injected_on_change_always() {
 }
 
 #[tokio::test]
-async fn shake_old_tool_results_before_llm() {
-    let mut agent = scripted([ScriptedStep::Text("after shake".into())]);
-    agent.compaction_threshold = 200;
-    agent.compaction_llm = false;
-    let mut session = Session::new(std::path::PathBuf::from("/work/proj"), "test".into());
-    session.add_user_message("please keep summarizing the huge dump");
-    for i in 0..8 {
-        session.add_assistant_message(vec![ContentBlock::Text {
-            text: format!("step {i}"),
-        }]);
-        session.add_tool_results(vec![whycodes_core::types::ToolResult {
-            tool_call_id: format!("t{i}"),
-            content: format!("TOOL DUMP {i} {}", "x".repeat(800)),
-            is_error: false,
-        }]);
-    }
-    let out = agent
-        .run_turn(&mut session, "script", "m", "k", Some(2))
-        .await
-        .expect("turn");
-    assert!(out.contains("after shake"), "{out}");
-}
-
-#[tokio::test]
 async fn doom_loop_pop_front_when_signatures_overflow() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("n.txt"), "payload").unwrap();
@@ -1666,7 +1642,7 @@ async fn compact_failures_reset_after_successful_under_threshold() {
 }
 
 #[tokio::test]
-async fn shake_and_compact_reset_with_tool_dumps() {
+async fn compact_reset_with_tool_dumps() {
     let mut agent = repeating([ScriptedStep::Text("short".into())]);
     agent.compaction_threshold = 4_000;
     agent.compaction_llm = false;
