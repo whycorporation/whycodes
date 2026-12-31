@@ -4103,11 +4103,10 @@ async fn a_context_that_still_fits_is_kept_while_no_summary_is_available() {
         .run_turn_with_events(&mut session, opts(Some(tx)))
         .await
         .expect("turn");
-    let kept = drain_status(&mut rx)
-        .into_iter()
-        .filter(|s| s.contains("keeping the full context"))
-        .count();
-    assert_eq!(kept, 1, "shown once per turn");
+    let status = drain_status(&mut rx);
+    let shown = |text: &str| status.iter().filter(|s| s.contains(text)).count();
+    assert_eq!(shown("keeping the full context"), 1, "once per turn");
+    assert_eq!(shown("Compacting context"), 0, "no pass was tried");
     assert_eq!(
         session.messages[0].content.as_text(),
         Some("the earlier ask")

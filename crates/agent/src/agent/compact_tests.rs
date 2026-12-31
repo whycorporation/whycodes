@@ -170,7 +170,8 @@ async fn llm_compact_summary_empty_transcript_is_none() {
                 "script",
                 "m",
                 "k",
-                None
+                None,
+                Duration::ZERO
             )
             .await
             .is_none()
@@ -750,6 +751,14 @@ async fn auto_compaction_keeps_a_context_that_fits_when_the_summary_fails() {
     );
     assert_eq!(session.messages.len(), before, "nothing replaced");
     assert!(cooling_down(&agent.summary_failed_at));
+
+    // A turn step asks this first and skips the pass, but not once the
+    // context no longer fits, nor when a pass would not want a summary.
+    let waits =
+        |tokens, key| agent.waits_for_summary(&session, tokens, "script", "keep-fits-unique", key);
+    assert!(waits(1, "k"));
+    assert!(!waits(usize::MAX, "k"));
+    assert!(!waits(1, ""));
 
     // While cooling down there is no model call, and the context is kept.
     let pass = agent

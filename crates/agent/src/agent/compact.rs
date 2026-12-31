@@ -99,21 +99,27 @@ fn native_compaction_block(resp: LlmResponse) -> Option<ContentBlock> {
     }
 }
 
-/// Transport for summary calls: bounded, with a short retry policy.
+/// Wall-clock limit of one summary call, retries included.
+const SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Transport for summary calls: bounded by [`SUMMARY_TIMEOUT`], with a short
+/// retry policy. Within that limit a busy provider is waited out for as long
+/// as a step would wait (`rate_limit_wait`): the step after a failed summary
+/// goes to the same provider, only with the whole context.
 fn summary_transport(
     redactor: Option<Arc<whycodes_llm::Redactor>>,
-    timeout: std::time::Duration,
+    rate_limit_wait: Duration,
 ) -> whycodes_llm::LlmTransport {
     whycodes_llm::LlmTransport {
         redactor,
-        complete_timeout: Some(timeout),
+        complete_timeout: Some(SUMMARY_TIMEOUT),
         retry: whycodes_llm::RetryPolicy {
             max_retries: 2,
             initial_backoff: std::time::Duration::from_millis(200),
             max_backoff: std::time::Duration::from_secs(3),
             max_elapsed: std::time::Duration::from_secs(90),
             full_jitter: true,
-            rate_limit_wait: std::time::Duration::ZERO,
+            rate_limit_wait,
         },
     }
 }
@@ -279,6 +285,7 @@ impl Agent {
         let registry = Arc::clone(&self.provider_registry);
         let redactor = self.secrets.clone();
         let failed_at = Arc::clone(&self.summary_failed_at);
+        let rate_limit_wait = self.rate_limit_wait;
         let provider_name = provider_name.to_string();
         let model = model.to_string();
         let api_key = api_key.to_string();
@@ -292,6 +299,7 @@ impl Agent {
                 &model,
                 &api_key,
                 None,
+                rate_limit_wait,
             )
             .await
         });
@@ -398,8 +406,7 @@ impl Agent {
             self.reasoning_effort.as_deref(),
         );
         let instructions = native_compact_instructions(user_context);
-        let transport =
-            summary_transport(self.secrets.clone(), std::time::Duration::from_secs(120));
+        let transport = summary_transport(self.secrets.clone(), self.rate_limit_wait);
         let block = match transport
             .compact(provider, &request, api_key, model, &instructions)
             .await
@@ -457,6 +464,26 @@ impl Agent {
         .await
     }
 
+    /// Whether a pass now would only end in [`AutoCompact::Kept`]: a summary
+    /// is wanted, the last one failed less than [`SUMMARY_COOLDOWN`] ago, none
+    /// was prepared, and `tokens` still fit. Asked before each pass, because a
+    /// pass runs the `pre_compact` hooks and rewrites old results first.
+    pub(crate) fn waits_for_summary(
+        &self,
+        session: &Session,
+        tokens: usize,
+        provider_name: &str,
+        model: &str,
+        api_key: &str,
+    ) -> bool {
+        self.compaction_llm
+            && !api_key.is_empty()
+            && cooling_down(&self.summary_failed_at)
+            && session.compaction_prefix_end().is_some_and(|end| end > 0)
+            && super::recover_lock(&self.speculative_summary).is_none()
+            && tokens <= self.keep_original_limit(provider_name, model)
+    }
+
     async fn compact_or_keep(
         &self,
         session: &mut Session,
@@ -499,6 +526,7 @@ impl Agent {
                 model,
                 api_key,
                 user_context,
+                self.rate_limit_wait,
             )
             .await
             .filter(|s| !s.trim().is_empty())
@@ -531,6 +559,7 @@ async fn summarize_with_model(
     model: &str,
     api_key: &str,
     user_context: Option<&str>,
+    rate_limit_wait: Duration,
 ) -> Option<String> {
     {
         if transcript.trim().is_empty() {
@@ -559,7 +588,7 @@ async fn summarize_with_model(
             thinking: whycodes_llm::ThinkingConfig::side_call_thinking(provider_name, model),
             use_prompt_cache: false,
         };
-        let transport = summary_transport(redactor, Duration::from_secs(60));
+        let transport = summary_transport(redactor, rate_limit_wait);
         match transport.complete(provider, &request, api_key, model).await {
             Ok(resp) => {
                 let text = resp
