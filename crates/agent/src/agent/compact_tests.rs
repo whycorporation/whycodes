@@ -190,10 +190,12 @@ impl whycodes_llm::LlmProvider for NonTextCompleteProvider {
     }
     fn complete<'a>(
         &'a self,
-        _request: &'a whycodes_core::types::LlmRequest,
+        request: &'a whycodes_core::types::LlmRequest,
         _api_key: &'a str,
         model: &'a str,
     ) -> whycodes_llm::provider::ProviderResponseFuture<'a> {
+        // A cap counts thinking too, so a summary call sends none.
+        assert_eq!(request.max_tokens, None);
         Box::pin(async move {
             Ok(whycodes_core::types::LlmResponse {
                 content: vec![ContentBlock::RedactedThinking {
@@ -232,6 +234,9 @@ async fn llm_compact_non_text_complete_falls_back_local() {
         )
         .await;
     assert!(!session.messages.is_empty());
+    // An answer without text is a failure: the next step must not wait for
+    // another one.
+    assert!(cooling_down(&agent.summary_failed_at));
 }
 
 fn prepared_registry() -> whycodes_llm::ProviderRegistry {

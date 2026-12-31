@@ -212,14 +212,15 @@ text into its transcript.
 ### 5. The LLM summary call
 
 `compact.rs:99-164`. One user message built by `build_compact_summary_prompt`
-(`compact.rs:9-59`): no system prompt, no tools, `max_tokens 4096`,
-`temperature 0.2`, `use_prompt_cache false`, through
+(`compact.rs:9-59`): no system prompt, no tools, no `max_tokens`
+(as in a step: a cap would count thinking too), `temperature 0.2`, `use_prompt_cache false`, through
 `LlmTransport::complete` with a 120 s limit on the whole call
 (`SUMMARY_TIMEOUT`) and a 2-retry policy (200 ms base, 3 s cap, 90 s elapsed
 cap). Within that limit a busy provider (429, 5xx) is waited out for up to
 `[session] rate_limit_wait_secs`, like a step. It uses the *session* provider and
 model passed by the caller (the fallback model if one is active in that turn,
-`turn.rs:372`).
+`turn.rs:372`). An answer without text counts as a failure and starts the
+cooldown.
 
 The prompt asks for a `<summary>…</summary>` block with nine numbered sections
 (request and intent, key concepts, files and code with full snippets of

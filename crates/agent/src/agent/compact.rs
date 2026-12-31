@@ -580,7 +580,9 @@ async fn summarize_with_model(
                 created_at: None,
             }]),
             tools: std::sync::Arc::from([]),
-            max_tokens: Some(4_096),
+            // As a step sends it: a cap would count thinking too, and a model
+            // that thinks past it returns no text. The deadline bounds the call.
+            max_tokens: None,
             temperature: Some(0.2),
             top_p: None,
             top_k: None,
@@ -602,7 +604,15 @@ async fn summarize_with_model(
                     .join("\n")
                     .trim()
                     .to_string();
-                if text.is_empty() { None } else { Some(text) }
+                if text.is_empty() {
+                    tracing::warn!(
+                        stop_reason = ?resp.stop_reason,
+                        "LLM compact summary came back without text"
+                    );
+                    *super::recover_lock(failed_at) = Some(Instant::now());
+                    return None;
+                }
+                Some(text)
             }
             Err(e) => {
                 tracing::warn!(error = %e, "LLM compact summary failed");
