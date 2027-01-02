@@ -3,7 +3,7 @@
 
 > Profile: core · Permission key: `[permission] grep`
 
-Search file contents with regex (ripgrep engine, in-process — no `rg` binary). Respects .gitignore; skips binaries and heavy dirs (target, node_modules, .git, …). Literal queries prune files via the workspace content index before scanning. Prefer over shell grep for project code search. Hits are `path:line tag:text` so `edit` can name the line by tag.
+Search file contents with regex (ripgrep engine, in-process — no `rg` binary). Respects .gitignore; skips binaries and heavy dirs (target, node_modules, .git, …). Literal queries prune files via the workspace content index before scanning. Prefer over shell grep for project code search. Hits are `path:line tag:text`, or `line tag:text` under their path, so `edit` can name the line by tag.
 
 ## Parameters
 
