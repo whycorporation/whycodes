@@ -310,8 +310,8 @@ extra `openai_account_id`. `complete` is assembled from the same stream.
 `response.completed` → `Usage` + `MessageStop`, `response.failed` / `error`
 → stream error. Reasoning items are not surfaced. A closed connection
 without `response.completed` still ends the turn with `MessageStop`.
-Cached-token details are deliberately not mapped (they are a subset of
-`input_tokens`).
+`input_tokens_details.cached_tokens` is a subset of `input_tokens`; it is
+taken out of the input and sent as `CacheUsage`.
 
 #### Auth and usage
 Bearer JWT via `send_with_refresh_retry("openai", …)`; identity via
