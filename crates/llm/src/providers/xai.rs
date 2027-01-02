@@ -81,6 +81,16 @@ impl XaiProvider {
             .unwrap_or_else(|| inference_url(api_key).to_string())
     }
 
+    /// The chat POST for `request`, without its body. Cache entries live per
+    /// server; the header routes one conversation to the same one.
+    fn post(&self, request: &LlmRequest, api_key: &str) -> reqwest::RequestBuilder {
+        crate::openai_compat::cache_session_header(
+            authed_post(&self.request_url(api_key), api_key),
+            "x-grok-conv-id",
+            request,
+        )
+    }
+
     pub fn build_body(&self, request: &LlmRequest, model: &str) -> Value {
         crate::openai_compat::chat_completions_body(request, model, self.convert_messages(request))
     }
@@ -110,7 +120,7 @@ impl LlmProvider for XaiProvider {
             body["stream"] = serde_json::Value::Bool(false);
 
             let resp = crate::oauth_refresh::send_with_refresh_retry(self.name(), api_key, |key| {
-                authed_post(&self.request_url(key), key).json(&body)
+                self.post(request, key).json(&body)
             })
             .await?;
 
@@ -153,7 +163,7 @@ impl LlmProvider for XaiProvider {
             crate::openai_compat::attach_stream_usage_option(&mut body);
 
             let resp = crate::oauth_refresh::send_with_refresh_retry(self.name(), api_key, |key| {
-                authed_post(&self.request_url(key), key).json(&body)
+                self.post(request, key).json(&body)
             })
             .await?;
 

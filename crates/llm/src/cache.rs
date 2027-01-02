@@ -4,6 +4,11 @@
 //! 1. last tool definition
 //! 2. last system content block
 //! 3. latest user message (last content part)
+//! 4. the user message before it, where the previous request wrote its entry
+//!
+//! Anthropic looks back only about 20 content blocks from a breakpoint for an
+//! earlier entry. One step with ten parallel tool calls adds that many, and
+//! without the fourth marker the whole history would be billed again.
 //!
 //! That boundary stays fixed while a single user turn fans out into many
 //! assistant/tool API calls, so every intra-turn step can hit the prefix cache.
@@ -144,22 +149,22 @@ pub fn apply_anthropic_cache_policy(body: &mut Value, cfg: &CacheConfig) {
         }
     }
 
-    // 3) Latest user message — last content part (text preferred)
-    if cfg.messages > 0 && budget > 0 {
-        mark_latest_user_message(body, &hint);
+    // 3) + 4) The latest two user messages — last content part (text preferred)
+    if cfg.messages > 0
+        && let Some(messages) = body.get_mut("messages").and_then(|m| m.as_array_mut())
+    {
+        let latest: Vec<usize> = (0..messages.len())
+            .rev()
+            .filter(|&i| messages[i].get("role").and_then(|r| r.as_str()) == Some("user"))
+            .take(usize::from(budget.min(2)))
+            .collect();
+        for user_idx in latest {
+            mark_message(messages, user_idx, &hint);
+        }
     }
 }
 
-fn mark_latest_user_message(body: &mut Value, hint: &Value) {
-    let Some(messages) = body.get_mut("messages").and_then(|m| m.as_array_mut()) else {
-        return;
-    };
-    let Some(user_idx) = messages
-        .iter()
-        .rposition(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
-    else {
-        return;
-    };
+fn mark_message(messages: &mut [Value], user_idx: usize, hint: &Value) {
     let Some(content) = messages[user_idx]
         .get_mut("content")
         .and_then(|c| c.as_array_mut())

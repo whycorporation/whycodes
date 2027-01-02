@@ -76,6 +76,7 @@ pub fn build_body(request: &LlmRequest, model: &str) -> Value {
         crate::json_value::insert(&mut body, "tool_choice", crate::json_value::str("auto"));
         crate::json_value::insert(&mut body, "parallel_tool_calls", Value::Bool(true));
     }
+    crate::openai_compat::insert_cache_session(&mut body, "prompt_cache_key", request);
     body
 }
 

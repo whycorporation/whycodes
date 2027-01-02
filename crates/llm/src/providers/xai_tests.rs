@@ -63,6 +63,7 @@ fn req() -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 
@@ -113,4 +114,13 @@ async fn oauth_token_uses_subscription_url_and_plugin_identity() {
     assert_eq!(text, "hi");
     TEST_SUBSCRIPTION_URL.with(|c| *c.borrow_mut() = None);
     assert_eq!(inference_url("opaque-oauth-token"), SUBSCRIPTION_CHAT_URL);
+}
+
+#[test]
+fn header_names_the_conversation_for_cache_routing() {
+    let mut request = req();
+    request.use_prompt_cache = true;
+    request.session_key = Some("conv-1".into());
+    let sent = XaiProvider::new().post(&request, "xai-k").build().unwrap();
+    assert_eq!(sent.headers()["x-grok-conv-id"], "conv-1");
 }

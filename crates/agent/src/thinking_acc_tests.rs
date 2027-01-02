@@ -38,6 +38,7 @@ fn attach_sets_budget_and_effort_for_grok() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
     attach_thinking_request(&mut req, "xai", "grok-4", None, None);
     {
@@ -129,6 +130,7 @@ fn attach_skips_when_already_set_or_unsupported() {
         stop_sequences: None,
         thinking: Some(serde_json::json!({"enabled": true, "budget_tokens": 9})),
         use_prompt_cache: false,
+        session_key: None,
     };
     attach_thinking_request(&mut req, "xai", "grok-4", None, None);
     assert_eq!(req.thinking.as_ref().unwrap()["budget_tokens"], 9);
@@ -162,6 +164,7 @@ fn ultrathink_enables_thinking_when_absent() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
     apply_ultrathink(&mut req, "gpt-5");
     let t = req.thinking.unwrap();

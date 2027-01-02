@@ -82,6 +82,7 @@ fn base_request() -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 
@@ -432,4 +433,41 @@ fn build_body_includes_tools() {
     assert!(body["tools"].is_array());
     assert_eq!(body["tool_choice"], "auto");
     assert_eq!(body["parallel_tool_calls"], true);
+}
+
+#[test]
+fn conversation_id_is_a_body_field_for_openai_and_a_header_elsewhere() {
+    let mut req = base_request();
+    req.use_prompt_cache = true;
+    req.session_key = Some("conv-1".into());
+
+    let official = OpenAiProvider::new();
+    assert_eq!(
+        official.build_body(&req, "gpt-5")["prompt_cache_key"],
+        "conv-1"
+    );
+    let sent = official.post(&req, "sk-x").build().unwrap();
+    assert!(sent.headers().get("x-session-id").is_none());
+
+    // A compatible server may reject a body field it does not know.
+    let other = OpenAiProvider::from_base(Some("http://127.0.0.1:1/v1"));
+    assert!(
+        other
+            .build_body(&req, "m")
+            .get("prompt_cache_key")
+            .is_none()
+    );
+    let sent = other.post(&req, "sk-x").build().unwrap();
+    assert_eq!(sent.headers()["x-session-id"], "conv-1");
+
+    // `/fresh` and `prompt_cache = "none"` ask for no cache routing either.
+    req.use_prompt_cache = false;
+    assert!(
+        official
+            .build_body(&req, "gpt-5")
+            .get("prompt_cache_key")
+            .is_none()
+    );
+    let sent = other.post(&req, "sk-x").build().unwrap();
+    assert!(sent.headers().get("x-session-id").is_none());
 }

@@ -52,6 +52,7 @@ fn request(text: &str) -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 

@@ -19,6 +19,7 @@ fn req(system: &str, user: &str) -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 
@@ -133,6 +134,7 @@ fn full_req(system: &str, messages: Vec<Message>, tools: Vec<ToolDefinition>) ->
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 

@@ -86,12 +86,23 @@ impl CustomProvider {
         crate::openai_compat::convert_messages_with_format(request, self.tool_arguments)
     }
 
-    fn build_request(&self, body: &Value, api_key: &str) -> reqwest::RequestBuilder {
+    fn build_request(
+        &self,
+        request: &LlmRequest,
+        body: &Value,
+        api_key: &str,
+    ) -> reqwest::RequestBuilder {
         // Identity first; config `headers` may override (e.g. custom User-Agent).
         let mut req = crate::client_identity::post(&self.base_url).json(body);
 
         for (key, value) in &self.headers {
             req = req.header(key, value);
+        }
+
+        // A configured header of that name wins.
+        let session = crate::openai_compat::SESSION_HEADER;
+        if !self.headers.keys().any(|k| k.eq_ignore_ascii_case(session)) {
+            req = crate::openai_compat::cache_session_header(req, session, request);
         }
 
         // No configured Authorization header: prefer the key the caller
@@ -143,7 +154,7 @@ impl LlmProvider for CustomProvider {
             body["stream"] = Value::Bool(false);
 
             let resp = self
-                .build_request(&body, api_key)
+                .build_request(request, &body, api_key)
                 .send()
                 .await
                 .map_err(|e| whycodes_core::Error::llm(format!("HTTP error: {e}")))?;
@@ -186,7 +197,7 @@ impl LlmProvider for CustomProvider {
             let mut body = self.build_body(request, model);
             crate::openai_compat::attach_stream_usage_option(&mut body);
             let resp = self
-                .build_request(&body, api_key)
+                .build_request(request, &body, api_key)
                 .send()
                 .await
                 .map_err(|e| whycodes_core::Error::llm(format!("HTTP: {e}")))?;

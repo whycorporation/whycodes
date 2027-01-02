@@ -94,6 +94,7 @@ fn apply_mutates_request_not_empty() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     };
     let applied = apply_intent_to_request(
         &mut req,
@@ -126,6 +127,7 @@ fn off_mode_skips() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     };
     assert!(
         apply_intent_to_request(
@@ -265,6 +267,7 @@ fn req_with(content: MessageContent) -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     }
 }
 
@@ -370,6 +373,7 @@ fn apply_skips_non_user_last_message() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     };
     assert!(
         apply_intent_to_request(

@@ -12,6 +12,7 @@ fn make_req() -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     }
 }
 
@@ -360,4 +361,27 @@ async fn configured_authorization_header_beats_call_time_key() {
     let p = CustomProvider::from_config(&pc);
     p.complete(&make_req(), "sk-env", "m").await.unwrap();
     assert_eq!(rx.recv().unwrap().as_deref(), Some("Bearer from-header"));
+}
+
+#[test]
+fn header_names_the_conversation_unless_configured() {
+    let mut request = make_req();
+    request.session_key = Some("conv-1".into());
+    let sent = |headers: &[(&str, &str)]| {
+        let headers = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let provider = CustomProvider::new("c", "http://127.0.0.1:1", None, headers);
+        let built = provider.build_request(&request, &Value::Null, "k").build();
+        built
+            .unwrap()
+            .headers()
+            .get_all("x-session-id")
+            .iter()
+            .map(|v| v.to_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sent(&[]), ["conv-1"]);
+    assert_eq!(sent(&[("X-Session-Id", "mine")]), ["mine"]);
 }
