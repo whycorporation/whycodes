@@ -1493,7 +1493,17 @@ pub(crate) async fn cmd_run(
                             memory_settings(&config),
                         ) {
                             Ok(svc) => match svc.remember(rest, Some(&session.id)) {
-                                Ok(id) => println!("{}", remembered_line(&id, rest)),
+                                Ok(id) => {
+                                    println!("{}", remembered_line(&id, rest));
+                                    // Asked for by hand: the next message sees it.
+                                    refresh_session_memory(
+                                        &mut session,
+                                        &agent,
+                                        &project_dir,
+                                        &config,
+                                        None,
+                                    );
+                                }
                                 Err(e) => eprintln!("{} {e}", "✗".red()),
                             },
                             Err(e) => eprintln!("{} {e}", "✗".red()),

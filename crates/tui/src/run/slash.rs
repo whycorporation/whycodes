@@ -608,6 +608,14 @@ pub(super) async fn handle_slash(text: &str, ctx: &mut SlashContext<'_>) {
                                 format!("Remembered {}", &id[..8.min(id.len())]),
                             );
                             ctx.app.status_message = format!("Saved memory: {text}");
+                            // Asked for by hand: the next message sees it.
+                            refresh_session_memory(
+                                ctx.session,
+                                ctx.agent,
+                                ctx.project_dir,
+                                ctx.config,
+                                None,
+                            );
                         }
                         Err(e) => memory_err_toast(ctx.app, e),
                     },
