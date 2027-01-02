@@ -243,7 +243,8 @@ mod tests {
             msg(Role::Tool, text(hits)),
             msg(Role::Tool, blocks(hits)),
         ];
-        let out = headed_messages(&found).expect("rewritten");
+        let out = headed_messages(&found).unwrap_or_default();
+        assert_eq!(out.len(), 3);
         assert_eq!(out[0].content.as_text(), Some(hits));
         assert_eq!(out[1].content.as_text(), Some("a.rs\n1:x\n2:y"));
         assert_eq!(
