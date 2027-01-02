@@ -1326,6 +1326,7 @@ impl Session {
             stop_sequences: None,
             thinking: None,
             use_prompt_cache: true,
+            session_key: Some(self.id.clone()),
         }
     }
 

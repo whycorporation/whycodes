@@ -75,6 +75,7 @@ async fn complete_and_stream_use_codeassist_loopback() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
     let resp = AntigravityProvider::new()
         .complete(&req, "ya29.anti", "gemini-3.1-pro")

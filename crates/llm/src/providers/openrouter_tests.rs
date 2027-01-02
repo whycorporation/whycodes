@@ -20,6 +20,7 @@ fn req() -> LlmRequest {
         stop_sequences: None,
         thinking: Some(serde_json::json!({"enabled": true, "reasoning_effort": "low"})),
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 
@@ -54,4 +55,13 @@ fn build_body_without_tools_applies_sampling_and_effort() {
     assert!(body["tools"].is_array());
     assert_eq!(body["tool_choice"], "auto");
     assert_eq!(body["parallel_tool_calls"], true);
+}
+
+#[test]
+fn body_names_the_conversation_for_sticky_routing() {
+    let mut request = req();
+    request.use_prompt_cache = true;
+    request.session_key = Some("conv-1".into());
+    let body = OpenRouterProvider::new().build_body(&request, "a/b");
+    assert_eq!(body["session_id"], "conv-1");
 }

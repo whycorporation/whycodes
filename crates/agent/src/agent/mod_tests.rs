@@ -2006,6 +2006,7 @@ fn llm_req(messages: Vec<whycodes_core::types::Message>) -> whycodes_core::types
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 

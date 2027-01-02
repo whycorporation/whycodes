@@ -2156,7 +2156,15 @@ mod types_tests {
             stop_sequences: None,
             thinking: None,
             use_prompt_cache: default_use_prompt_cache(),
+            session_key: None,
         };
+        assert_eq!(req.cache_session(), None);
+        req.session_key = Some(String::new());
+        assert_eq!(req.cache_session(), None);
+        req.session_key = Some("s".into());
+        assert_eq!(req.cache_session(), Some("s"));
+        req.use_prompt_cache = false;
+        assert_eq!(req.cache_session(), None);
         req.messages_mut()[0].name = Some("u".into());
         assert_eq!(req.messages[0].name.as_deref(), Some("u"));
 

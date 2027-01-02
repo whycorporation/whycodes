@@ -39,7 +39,14 @@ impl OpenRouterProvider {
     }
 
     pub fn build_body(&self, request: &LlmRequest, model: &str) -> Value {
-        crate::openai_compat::chat_completions_body(request, model, self.convert_messages(request))
+        let mut body = crate::openai_compat::chat_completions_body(
+            request,
+            model,
+            self.convert_messages(request),
+        );
+        // Keeps the conversation on one upstream from its first request on.
+        crate::openai_compat::insert_cache_session(&mut body, "session_id", request);
+        body
     }
 
     fn convert_messages(&self, request: &LlmRequest) -> Vec<Value> {

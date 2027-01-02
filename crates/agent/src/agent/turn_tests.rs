@@ -1566,6 +1566,7 @@ async fn overflow_complete_path_is_callable() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
     let err = p.complete(&req, "k", "m").await.expect_err("complete");
     assert!(err.to_string().contains("context_length_exceeded"), "{err}");
