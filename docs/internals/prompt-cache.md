@@ -178,7 +178,7 @@ turns of one session, where it sits, and what it invalidates.
 | 1 | Tool definitions | before system (first on the wire) | `tool_search select` activates a deferred tool mid-turn → next step's array differs; `load_mcp` replaces the executor; permission set or profile change (`/agent`); `swarm` toggled; first-turn `tools_free_chat` sends `[]` then later turns send tools | `turn.rs:22-34`, `dispatch.rs:350-357`, `mod.rs:1026-1043`, `turn.rs:120-122` |
 | 2 | `# Environment` — `Today's date` | inside system | date rollover at local midnight: the prompt is rebuilt before each non-trivial turn and `with_runtime_context_in` formats `chrono::Local::now()` | `mod.rs:1159-1181`, `helpers.rs:563-566` |
 | 3 | `# Project Instructions`, `# Skills`, `# Custom agents` | inside system | the files on disk change (disk walk on every rebuild); a nested dir's instructions are **not** here — they follow the `read` that reached the directory as an agent note (`nested_instructions_for`) precisely to keep this stable | `context_files.rs:20-29`, `turn.rs:1063-1090` |
-| 4 | `# Auto Memory` index | end of system | `MEMORY.md` edited (`/remember`, retain); rebuilt each non-trivial turn | `service.rs:494-512`, `helpers.rs:566` |
+| 4 | `# Auto Memory` index | end of system | `/remember` or a model switch. A fact saved by retain during the conversation does not change it: a turn whose rebuilt prompt differs only in this index keeps the old prompt (`only_index_changed`), and recall finds the new fact | `service.rs`, `refresh_session_memory` |
 | 5 | Provider/model overlays, role prompt | top of system | `/models`, `/agent`, model plan routing | `mod.rs:1099-1127`, `helpers.rs:562-563` |
 | 6 | Old tool results, in place | middle of messages | `truncate_large_tool_results` every step (first time a body exceeds the cap), `prune_old_tool_results` once the context is three quarters full, `apply_rewind`, compaction | `turn.rs:212-221`, `session.rs:1109-1208`, `turn.rs:863-869` |
 | 7 | Pinned turn suffix (`<recalled-context>`, `<whycodes_intent>`, `<whycodes_keyword>`) | appended to the turn's prompt at request time | stable: re-applied to the same message on every step and turn; changes only when compaction removes the prompt and it is pinned again | `session.rs` `pin_prompt_suffix` / `build_request`, `turn.rs` |
@@ -250,8 +250,8 @@ thresholds.
   step of an intent-annotated turn.
 - The date line guarantees at least one full miss per day per session.
 - The system prompt is rebuilt from disk before each non-trivial turn; any
-  change to an instruction file, skill or `MEMORY.md` invalidates the whole
-  history.
+  change to an instruction file or skill invalidates the whole history. A
+  changed `MEMORY.md` index waits for the next rebuild (audit row 4).
 - Cache usage from keep-alives is folded into the session totals; a keep-alive
   that lands while the provider has already evicted the prefix pays a full
   write (not verified against provider billing).

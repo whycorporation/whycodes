@@ -644,7 +644,14 @@ pub(crate) fn refresh_session_memory(
     // index) goes in the system prompt, so it is byte-stable across turns and
     // the provider keeps the whole history cached. Recall rides on the user
     // message instead.
-    session.set_system_prompt(&with_project_memory(&base, project_dir, config, None));
+    let prompt = with_project_memory(&base, project_dir, config, None);
+    // A turn of a running conversation keeps the notes index it started with;
+    // recall still finds a fact saved since. A model switch (no query) loses
+    // the cached prefix anyway.
+    let mid_conversation = query.is_some() && !session.messages.is_empty();
+    if !(mid_conversation && whycodes_memory::only_index_changed(&session.system_prompt, &prompt)) {
+        session.set_system_prompt(&prompt);
+    }
     session.turn_context = turn_recall(project_dir, config, query, &session.id);
 }
 
