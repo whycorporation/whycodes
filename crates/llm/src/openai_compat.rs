@@ -71,6 +71,31 @@ pub fn chat_completions_body(request: &LlmRequest, model: &str, messages: Vec<Va
     body
 }
 
+/// Put the conversation id into `body` under the provider's own `field`, so
+/// that its requests reach the server that holds their cached prefix.
+pub fn insert_cache_session(body: &mut Value, field: &str, request: &LlmRequest) {
+    if let Some(key) = request.cache_session() {
+        json_value::insert(body, field, jstr(key));
+    }
+}
+
+/// [`insert_cache_session`] as a request header. Servers ignore headers they
+/// do not know, so this form is safe where an unknown body field is not.
+pub fn cache_session_header(
+    req: reqwest::RequestBuilder,
+    name: &str,
+    request: &LlmRequest,
+) -> reqwest::RequestBuilder {
+    match request.cache_session() {
+        Some(key) => req.header(name, key),
+        None => req,
+    }
+}
+
+/// Header that carries the conversation id to servers without a documented
+/// name for it.
+pub const SESSION_HEADER: &str = "x-session-id";
+
 /// Model families that must not receive past `reasoning_content`.
 ///
 /// Thinking models that call tools (DeepSeek V3/V4 chat, Kimi, QwQ / Qwen /

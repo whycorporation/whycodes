@@ -589,6 +589,7 @@ async fn summarize_with_model(
             stop_sequences: None,
             thinking: whycodes_llm::ThinkingConfig::side_call_thinking(provider_name, model),
             use_prompt_cache: false,
+            session_key: None,
         };
         let transport = summary_transport(redactor, rate_limit_wait);
         match transport.complete(provider, &request, api_key, model).await {

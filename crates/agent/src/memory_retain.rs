@@ -332,6 +332,7 @@ async fn llm_extract_facts(
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
 
     let transport = whycodes_llm::LlmTransport {

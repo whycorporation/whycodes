@@ -20,6 +20,7 @@ fn req() -> LlmRequest {
         stop_sequences: None,
         thinking: Some(serde_json::json!({"enabled": true, "reasoning_effort": "low"})),
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 
