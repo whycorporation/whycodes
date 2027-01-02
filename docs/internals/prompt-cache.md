@@ -1,11 +1,12 @@
 # Prompt cache
 
-> Status: Implemented · Updated: 2026-10-16
+> Status: Implemented · Updated: 2027-01-02
 
 "Prompt cache" in this codebase means the provider-side reuse of an already
 processed request prefix. Only the Anthropic Messages provider gets explicit
-`cache_control` breakpoints; every other provider is sent a plain request and
-relies on whatever implicit prefix caching it offers. The agent's job is to
+`cache_control` breakpoints; every other provider relies on whatever implicit
+prefix caching it offers, and gets the conversation id as a routing hint where
+it has a place for one (§1). The agent's job is to
 keep the prefix byte-stable across the steps of a turn and across turns:
 message-independent text goes in the system prompt, per-turn material rides on
 the last user message. Everything below is read from the code; unconfirmed
@@ -18,29 +19,47 @@ details say "not verified".
 | Family | Explicit markers | Cache usage reported | Where |
 |---|---|---|---|
 | Anthropic Messages (`anthropic` provider, `crates/llm/src/providers/anthropic.rs`) | yes, when `request.use_prompt_cache` (`anthropic.rs:311-316`) | `cache_creation_input_tokens` / `cache_read_input_tokens` as `StreamEvent::CacheUsage` | `crates/llm/src/cache.rs` |
-| OpenAI-compatible chat (`openai`, `openrouter`, `groq`, `together`, `deepseek`, `mistral`, `xai`, `custom`, `copilot`) | none; no `prompt_cache_key`/`store`-style fields are sent (grep) | `prompt_tokens_details.cached_tokens` (DeepSeek `prompt_cache_hit_tokens`) is split out of `prompt_tokens` into `cache_read` (`split_prompt` in `crates/llm/src/openai_compat.rs`) | implicit prefix caching only |
-| Codex Responses | none | none: `cached_tokens` is left unset (`crates/llm/src/providers/codex.rs:274-277`) | implicit prefix caching only |
+| OpenAI-compatible chat (`openai`, `openrouter`, `groq`, `together`, `deepseek`, `mistral`, `xai`, `custom`, `copilot`) | none; a conversation id, see below | `prompt_tokens_details.cached_tokens` (DeepSeek `prompt_cache_hit_tokens`) is split out of `prompt_tokens` into `cache_read` (`split_prompt` in `crates/llm/src/openai_compat.rs`) | implicit prefix caching only |
+| Codex Responses | none; `prompt_cache_key` in the body | none: `cached_tokens` is left unset (`crates/llm/src/providers/codex.rs:274-277`) | implicit prefix caching only |
 | Google / Code Assist / Antigravity, Ollama | none | none (`google.rs:113-114`, `codeassist.rs:807-808`, `ollama.rs:327-328`) | implicit only |
 
-`LlmRequest::use_prompt_cache` is consumed by exactly one site,
-`anthropic.rs:312` (grep over `crates/llm/src`).
+Implicit caches live per server, so a request only hits when it reaches the
+server that saw the conversation before. `LlmRequest::session_key` (the session
+id, set by `build_request`; none for side calls) goes out as the hint each
+provider documents. `LlmRequest::cache_session` withholds it when
+`use_prompt_cache` is off:
+
+| Provider | Hint |
+|---|---|
+| `openai` at api.openai.com, Codex Responses | `prompt_cache_key` in the body |
+| `openrouter` | `session_id` in the body |
+| `xai` | `x-grok-conv-id` header |
+| `custom`, and `openai` at another base URL | `x-session-id` header (an unknown header is ignored, an unknown body field may be rejected); a configured header of that name wins |
+| `groq`, `together`, `deepseek`, `mistral`, Google, Ollama | none |
+
+`LlmRequest::use_prompt_cache` is read by `cache_session` and by the Anthropic
+body builder.
 
 ### 2. Anthropic breakpoints (`apply_anthropic_cache_policy`)
 
 `crates/llm/src/cache.rs:103-190`, with `CacheConfig::default()`
-(tools + system + 1 message); at most 4 markers:
+(tools + system + messages); at most 4 markers:
 
 ```
 tools[ last ]              cache_control: ephemeral      (cache.rs:110-120)
 system  (string -> [ {text, cache_control} ])            (cache.rs:122-145)
-messages[ last role=user ] last text part (or last part)  (cache.rs:147-190)
+messages[ last role=user ] last text part (or last part)
+messages[ the role=user before it ]  same
 ```
 
 The wire order is `tools`, `system`, `messages`; a byte change in tools
 invalidates everything after it. `Role::Tool` messages become wire role
 `user` (`anthropic.rs:324-331`), so "latest user message" on the wire is
 usually the latest tool-result message mid-turn: the third breakpoint moves
-forward with every step, which is the intended "cache up to here" marker.
+forward with every step, which is the intended "cache up to here" marker. The
+fourth one sits where the previous request wrote its entry: Anthropic looks
+back only about 20 blocks from a marker, and a step with ten parallel calls
+adds more than that.
 `CachePolicy::None` exists (`cache.rs:21-35`) and maps from
 `session.prompt_cache = "none"`.
 

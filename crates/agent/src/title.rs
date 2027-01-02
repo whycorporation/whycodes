@@ -125,6 +125,7 @@ pub async fn generate_title(
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
 
     // Title is a fire-and-forget nicety — short timeout + light retry.

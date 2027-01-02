@@ -28,6 +28,7 @@ fn make_basic_request() -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     }
 }
 
@@ -85,6 +86,7 @@ fn make_canonical_tool_semantics_request() -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 

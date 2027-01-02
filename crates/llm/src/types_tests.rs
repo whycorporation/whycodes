@@ -15,6 +15,7 @@ fn reexports_core_llm_types() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
     assert!(req.system == "s");
     let _ = StreamEvent::MessageStop;

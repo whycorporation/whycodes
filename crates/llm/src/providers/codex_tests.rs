@@ -62,6 +62,7 @@ fn request_with_tools() -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     }
 }
 
@@ -209,6 +210,7 @@ fn simple_request() -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 
@@ -587,4 +589,19 @@ fn convert_input_sends_a_compaction_block_as_text() {
         created_at: None,
     }]);
     assert!(items[0].to_string().contains("the summary"), "{}", items[0]);
+}
+
+#[test]
+fn body_names_the_conversation_for_cache_routing() {
+    let mut req = request_with_tools();
+    assert!(
+        build_body(&req, "gpt-5.1-codex")
+            .get("prompt_cache_key")
+            .is_none()
+    );
+    req.session_key = Some("conv-1".into());
+    assert_eq!(
+        build_body(&req, "gpt-5.1-codex")["prompt_cache_key"],
+        "conv-1"
+    );
 }

@@ -359,9 +359,21 @@ pub struct LlmRequest {
     /// (Anthropic) attach cache breakpoints.
     #[serde(default = "default_use_prompt_cache")]
     pub use_prompt_cache: bool,
+    /// The conversation this request belongs to (an opaque id), the same for
+    /// each of its requests. Providers pass it on as their cache routing hint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_key: Option<String>,
 }
 
 impl LlmRequest {
+    /// The conversation id to send as a cache routing hint: none without one,
+    /// and none when this request asks to skip the prompt cache.
+    pub fn cache_session(&self) -> Option<&str> {
+        self.session_key
+            .as_deref()
+            .filter(|key| self.use_prompt_cache && !key.is_empty())
+    }
+
     /// COW access for rare in-place edits (intent posture, tests).
     ///
     /// Clones the transcript only when this `Arc` is shared; unique Arcs

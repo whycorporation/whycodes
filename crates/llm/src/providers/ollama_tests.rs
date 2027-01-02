@@ -226,6 +226,7 @@ fn convert_messages_covers_roles_and_base64_images() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
     let msgs = OllamaProvider::new().convert_messages(&req);
     let roles: Vec<&str> = msgs.iter().filter_map(|m| m["role"].as_str()).collect();
@@ -300,6 +301,7 @@ fn req() -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     }
 }
 

@@ -13,6 +13,7 @@ fn req_with(messages: Vec<Message>) -> LlmRequest {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     }
 }
 
@@ -751,6 +752,7 @@ fn json_number_skips_non_finite_and_encodes_finite() {
             stop_sequences: None,
             thinking: None,
             use_prompt_cache: false,
+            session_key: None,
         },
     );
     // 0.5 / 0.25 are exact in f32 and f64, so they round-trip as JSON numbers.
@@ -820,6 +822,7 @@ fn convert_messages_covers_roles_images_tool_result_and_name() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: false,
+        session_key: None,
     };
     let msgs = convert_messages(&req);
     assert_eq!(msgs[0]["role"], "system");

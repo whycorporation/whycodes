@@ -217,6 +217,7 @@ fn request_round_trips_through_redact_and_restore() {
         stop_sequences: None,
         thinking: None,
         use_prompt_cache: true,
+        session_key: None,
     };
     let redacted = r.redact_request(&request);
     let dump = serde_json::to_string(&redacted.messages).unwrap() + &redacted.system;

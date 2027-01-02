@@ -42,8 +42,30 @@ impl OpenAiProvider {
             model,
             self.convert_messages(request),
         );
+        if self.is_openai() {
+            crate::openai_compat::insert_cache_session(&mut body, "prompt_cache_key", request);
+        }
         crate::openai_compat::apply_extra_body(&mut body, &self.extra_body);
         body
+    }
+
+    /// Whether requests go to OpenAI itself. A compatible server behind
+    /// another base URL may reject body fields it does not know.
+    fn is_openai(&self) -> bool {
+        self.chat_url.starts_with("https://api.openai.com/")
+    }
+
+    /// The chat POST for `request`, without its body.
+    fn post(&self, request: &LlmRequest, api_key: &str) -> reqwest::RequestBuilder {
+        let req = openai_post(&self.chat_url, api_key);
+        if self.is_openai() {
+            return req;
+        }
+        crate::openai_compat::cache_session_header(
+            req,
+            crate::openai_compat::SESSION_HEADER,
+            request,
+        )
     }
 
     fn convert_messages(&self, request: &LlmRequest) -> Vec<Value> {
@@ -85,7 +107,8 @@ impl LlmProvider for OpenAiProvider {
             let mut body = self.build_body(request, model);
             body["stream"] = serde_json::Value::Bool(false);
 
-            let resp = openai_post(self.default_base_url(), api_key)
+            let resp = self
+                .post(request, api_key)
                 .json(&body)
                 .send()
                 .await
@@ -131,7 +154,8 @@ impl LlmProvider for OpenAiProvider {
             let mut body = self.build_body(request, model);
             crate::openai_compat::attach_stream_usage_option(&mut body);
 
-            let resp = openai_post(self.default_base_url(), api_key)
+            let resp = self
+                .post(request, api_key)
                 .json(&body)
                 .send()
                 .await
