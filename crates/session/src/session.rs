@@ -1294,9 +1294,12 @@ impl Session {
         temperature: Option<f32>,
         _thinking: Option<bool>,
     ) -> LlmRequest {
-        // Repair an unpaired tool call / result in the request copy only;
-        // a paired transcript without pinned suffixes is not copied.
+        // Repair an unpaired tool call / result, and write the path of a run
+        // of search hits once, in the request copy only; a transcript that
+        // needs neither and has no pinned suffixes is not copied.
         let repaired = crate::pairing::paired_messages(&self.messages);
+        let messages = repaired.as_deref().unwrap_or(&self.messages);
+        let repaired = crate::path_runs::headed_messages(messages).or(repaired);
         let messages: std::sync::Arc<[Message]> = if self.pinned_suffixes.is_empty() {
             match repaired {
                 Some(fixed) => std::sync::Arc::from(fixed),

@@ -3,6 +3,7 @@ pub mod error;
 pub mod history;
 pub mod import;
 pub mod pairing;
+pub mod path_runs;
 pub mod run_stats;
 pub mod search;
 pub mod session;
