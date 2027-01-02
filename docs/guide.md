@@ -1066,7 +1066,8 @@ SQLite FTS5 index (a query word must occur in the text), then rank them by
 embedding similarity, so cost does not grow with the bank. Results print
 as short cards under a `shown N of M` header; zero hits mean *none found*,
 not *none exist*, and the output names the next call. `grep` keeps its
-`path:line tag:text` lines under the same kind of header.
+`path:line tag:text` lines under the same kind of header. The model gets the
+path of several hits in one file once, on a line above them.
 
 ## Configuration
 

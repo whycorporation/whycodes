@@ -1577,6 +1577,22 @@ the tasks, threshold at 60k, passed the same two tasks with and without the
 cut; the cost difference (−3%, two standard errors −17% to +14%) proves nothing
 by itself.
 
+**One path per run of search hits (2027-01-02).** `grep -n` and the search
+tools repeat the path on every hit. The request copy now states it once, above
+the hits, and the stored transcript keeps the full lines. Running the tool
+output of 33 recorded benchmark runs through the real code:
+
+| Recorded set (11 runs each) | Tool output tokens | Whole bill |
+|---|---|---|
+| default threshold, round 1 | −5.0% | −1.5% |
+| default threshold, later build | −4.7% | −1.7% |
+| 60k threshold | −4.9% | −2.3% |
+
+The bill counts cached input at 0.1 and output at 5 times the input price.
+1,174 of 6,164 results changed, none got longer, and every original line could
+be rebuilt from the new text. It takes about 3 ms for 1.2 MB of tool output. This is a
+replay: it does not show whether the model works differently.
+
 **Similar-line collapse (2026-11-24).** Request 6's failing test prints 4,000
 `test case_N ... ok` lines, and every later request carried them. Command
 output now keeps the first and last line of a run of eight or more lines that
