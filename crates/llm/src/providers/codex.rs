@@ -275,17 +275,25 @@ fn events_for_payload(data: &str) -> Vec<StreamEvent> {
         Some("response.completed") => {
             let usage = &event["response"]["usage"];
             crate::usage_dump::dump_raw_usage("codex", usage);
-            // OpenAI-style `input_tokens_details.cached_tokens` is a **subset**
-            // of `input_tokens`, not Anthropic additive cache. Emitting
-            // CacheUsage here double-counted in `Usage::total()` and the
-            // context meter. Leave cache fields unset (same as chat.completions).
-            vec![
-                StreamEvent::Usage {
-                    input_tokens: usage["input_tokens"].as_u64().unwrap_or(0),
-                    output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
-                },
-                StreamEvent::MessageStop,
-            ]
+            // `cached_tokens` is a **subset** of `input_tokens`; `Usage` counts
+            // cache reads on top of the input, so take it out of the input.
+            let input = usage["input_tokens"].as_u64().unwrap_or(0);
+            let cached = usage["input_tokens_details"]["cached_tokens"]
+                .as_u64()
+                .unwrap_or(0)
+                .min(input);
+            let mut events = vec![StreamEvent::Usage {
+                input_tokens: input - cached,
+                output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
+            }];
+            if cached > 0 {
+                events.push(StreamEvent::CacheUsage {
+                    creation_input_tokens: 0,
+                    read_input_tokens: cached,
+                });
+            }
+            events.push(StreamEvent::MessageStop);
+            events
         }
         Some("response.failed") | Some("error") => {
             let msg = event["response"]["error"]["message"]
@@ -342,6 +350,9 @@ pub(crate) async fn complete_at(
                 usage.input_tokens = input_tokens;
                 usage.output_tokens = output_tokens;
             }
+            StreamEvent::CacheUsage {
+                read_input_tokens, ..
+            } => usage.cache_read_input_tokens = Some(read_input_tokens),
             StreamEvent::MessageStop => stop_reason = Some("stop".to_string()),
             _ => {}
         }

@@ -136,24 +136,25 @@ fn function_call_item_maps_to_tool_use() {
 }
 
 #[test]
-fn completed_maps_usage_without_openai_subset_cache() {
+fn completed_takes_cached_tokens_out_of_the_input() {
     let payload = r#"{"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":4,"input_tokens_details":{"cached_tokens":6}}}}"#;
     let events = events_for_payload(payload);
-    assert_eq!(events.len(), 2);
+    assert_eq!(events.len(), 3);
     assert!(matches!(
         events[0],
         StreamEvent::Usage {
-            input_tokens: 10,
+            input_tokens: 4,
             output_tokens: 4
         }
     ));
-    assert!(matches!(events[1], StreamEvent::MessageStop));
-    assert!(
-        !events
-            .iter()
-            .any(|e| matches!(e, StreamEvent::CacheUsage { .. })),
-        "cached_tokens is inside input_tokens — must not become additive CacheUsage"
-    );
+    assert!(matches!(
+        events[1],
+        StreamEvent::CacheUsage {
+            creation_input_tokens: 0,
+            read_input_tokens: 6
+        }
+    ));
+    assert!(matches!(events[2], StreamEvent::MessageStop));
 }
 
 #[test]
@@ -220,7 +221,8 @@ fn sse_hello() -> String {
         serde_json::json!({"type":"response.output_text.delta","delta":"hello"}),
         serde_json::json!({
             "type":"response.completed",
-            "response":{"usage":{"input_tokens":1,"output_tokens":2}}
+            "response":{"usage":{"input_tokens":9,"output_tokens":2,
+                "input_tokens_details":{"cached_tokens":8}}}
         })
     )
 }
@@ -239,6 +241,7 @@ async fn complete_and_stream_against_loopback() {
         "{resp:?}"
     );
     assert_eq!(resp.usage.input_tokens, 1);
+    assert_eq!(resp.usage.cache_read_input_tokens, Some(8));
     assert_eq!(resp.usage.output_tokens, 2);
 
     let err_url = serve_sse("401 Unauthorized", "nope");
