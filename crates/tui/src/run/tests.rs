@@ -2691,6 +2691,21 @@ fn recall_rides_on_turn_context_and_system_prompt_stays_stable() {
     session.turn_context = Some("stale".into());
     refresh_session_memory(&mut session, &agent, dir.path(), &config, Some("selam"));
     assert_eq!(session.turn_context, None, "chit-chat carries no recall");
+
+    // A fact saved while the conversation runs is recalled, not indexed anew.
+    session.add_user_message(ask);
+    memory_service(dir.path(), &config)
+        .expect("memory service")
+        .remember("the billing worker polls every nine seconds", None)
+        .expect("remember");
+    let ask = "how often does the billing worker poll?";
+    refresh_session_memory(&mut session, &agent, dir.path(), &config, Some(ask));
+    assert_eq!(session.system_prompt, first, "the cached prefix must stay");
+    let recalled = session.turn_context.clone().expect("recall");
+    assert!(recalled.contains("nine seconds"), "{recalled}");
+    // `/remember` and a model switch rebuild without a query.
+    refresh_session_memory(&mut session, &agent, dir.path(), &config, None);
+    assert!(session.system_prompt.contains("nine seconds"));
 }
 
 #[tokio::test]

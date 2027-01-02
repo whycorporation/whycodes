@@ -3596,3 +3596,17 @@ Follow-up 2026-09-13: `RUNNER_TEMP` + `rm -rf` also threw away instrumented rlib
 **Fix:** The call sends no `max_tokens`, like a step; its 120 s deadline bounds it. Seven of seven repeated calls then returned a whole summary, none of four with the cap. An answer without text now starts the cooldown and is logged with its stop reason.
 
 **Prevention:** Do not cap the output of a side call whose model may think, unless losing the answer is fine. Test: `llm_compact_non_text_complete_falls_back_local`.
+
+## A fact saved between turns made the next turn read the whole history uncached
+
+**Date:** 2027-01-02 · **Area:** `refresh_session_memory` (`crates/tui/src/run/persist.rs`, `crates/cli/src/cmd/helpers.rs`), `crates/memory` `service.rs`
+
+**Symptom:** The first step of a turn often had no cached input beyond the tools, minutes after the previous one. In recorded sessions this hit 17 of 21 such steps when a fact had been saved since the last turn, and 22 of 58 when none had.
+
+**JSONL / crash:** `turn.step` events with a near-zero cache read at the start of a turn.
+
+**Root cause:** The notes index is part of the system prompt, which was rebuilt before every turn. Retain saves facts after a turn, so the next prompt differed and everything after it was a new prefix.
+
+**Fix:** When only the index differs, a running conversation keeps the prompt it has (`only_index_changed`). Recall on the user message still brings in the new fact; `/remember` and a model switch rebuild the prompt.
+
+**Prevention:** Anything that changes between turns belongs on the user message. Test: `recall_rides_on_turn_context_and_system_prompt_stays_stable`.

@@ -521,8 +521,7 @@ impl MemoryService {
             let scope = self.settings.scope.as_str();
             let bank = self.settings.agent_bank.as_deref().unwrap_or("main");
             format!(
-                "# Auto Memory\n\n\
-                 Notes saved for this project (scope={scope}, bank={bank}). Prefer repo truth if stale.\n\n\
+                "{INDEX_HEADER}{scope}, bank={bank}). Prefer repo truth if stale.\n\n\
                  {index}"
             )
         });
@@ -711,6 +710,21 @@ pub fn settings_from_flags(enabled: bool) -> MemorySettings {
     } else {
         MemorySettings::disabled()
     }
+}
+
+/// How the notes index starts in a system prompt.
+const INDEX_HEADER: &str = "# Auto Memory\n\nNotes saved for this project (scope=";
+
+/// Whether `rebuilt` is the system prompt `current` with other saved notes
+/// and nothing else new. A fact saved during a conversation changes the index
+/// before the next turn. Sending that prompt would make the provider read the
+/// whole history uncached, for a fact the conversation already holds.
+pub fn only_index_changed(current: &str, rebuilt: &str) -> bool {
+    let rest = |prompt: &str| -> String {
+        let end = prompt.find(INDEX_HEADER).unwrap_or(prompt.len());
+        prompt[..end].trim_end().to_string()
+    };
+    current != rebuilt && rest(current) == rest(rebuilt)
 }
 
 pub fn apply_memory_prompt(
@@ -2077,5 +2091,17 @@ mod tests {
             recall_turn_context(&project, &blocked, &settings, "q", None),
             None
         );
+    }
+
+    #[test]
+    fn only_index_changed_compares_the_rest_of_the_prompt() {
+        let with = |base: &str, note: &str| {
+            format!("{base}\n\n{INDEX_HEADER}project, bank=main).\n\n- {note}")
+        };
+        let one = with("rules", "a");
+        assert!(only_index_changed(&one, &with("rules", "b")));
+        assert!(only_index_changed("rules\n", &one), "the first saved fact");
+        assert!(!only_index_changed(&one, &one));
+        assert!(!only_index_changed(&one, &with("new rules", "a")));
     }
 }
