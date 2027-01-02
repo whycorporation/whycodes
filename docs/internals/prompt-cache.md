@@ -66,7 +66,9 @@ adds more than that.
 ### 3. What the request is made of, in order
 
 `Session::build_request` (`crates/session/src/session.rs:928-950`) copies
-`system_prompt`, `messages` (after `pairing::paired_messages` repair) and the
+`system_prompt`, `messages` (after `pairing::paired_messages` repair and
+`path_runs::headed_messages`, which writes the path of a run of search hits
+once; a pure function of the text, so the prefix stays the same) and the
 step's tool definitions, with `use_prompt_cache: true`. The agent then
 overrides the flag (`turn.rs:277`), appends per-turn suffixes, and attaches
 thinking parameters.
